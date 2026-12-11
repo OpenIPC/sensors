@@ -877,6 +877,10 @@ static int pCus_init_linear_4M30fps(ms_cus_sensor* handle)
     pCus_SetOrien(handle, handle->orient);
     params->tVts_reg[0].data = (params->expo.vts >> 8) & 0x00ff;
     params->tVts_reg[1].data = (params->expo.vts >> 0) & 0x00ff;
+    params->tVts_reg[3].data = (params->expo.vts >> 8) & 0x00ff;
+    params->tVts_reg[4].data = (params->expo.vts >> 0) & 0x00ff;
+    params->tVts_reg[5].data = ((2 * params->expo.vts) >> 8) & 0x00ff;
+    params->tVts_reg[6].data = ((2 * params->expo.vts) >> 0) & 0x00ff;
     // The table above put the sensor back on its own exposure and gain, but
     // the cached registers still hold the last session's values, and
     // SetAEUSecs/SetAEGain only flag a write when AE asks for something
@@ -915,6 +919,10 @@ static int pCus_init_linear_4M60fps(ms_cus_sensor* handle)
     pCus_SetOrien(handle, handle->orient);
     params->tVts_reg[0].data = (params->expo.vts >> 8) & 0x00ff;
     params->tVts_reg[1].data = (params->expo.vts >> 0) & 0x00ff;
+    params->tVts_reg[3].data = (params->expo.vts >> 8) & 0x00ff;
+    params->tVts_reg[4].data = (params->expo.vts >> 0) & 0x00ff;
+    params->tVts_reg[5].data = ((2 * params->expo.vts) >> 8) & 0x00ff;
+    params->tVts_reg[6].data = ((2 * params->expo.vts) >> 0) & 0x00ff;
     // The table above put the sensor back on its own exposure and gain, but
     // the cached registers still hold the last session's values, and
     // SetAEUSecs/SetAEGain only flag a write when AE asks for something
@@ -953,9 +961,9 @@ static int pCus_init_mipi4lane_HDR_DOL(ms_cus_sensor* handle)
     pCus_SetOrien(handle, handle->orient);
     params->tVts_reg_HDR[0].data = (params->expo.vts >> 8) & 0x00ff;
     params->tVts_reg_HDR[1].data = (params->expo.vts >> 0) & 0x00ff;
-    // As in the linear init: the table reset the sensor, so resend the cache.
+    // As in the linear init: the table reset the sensor's exposure and gain,
+    // so resend them. VTS is left to SetFPS_HDR, which always flags it.
     params->reg_dirty = true;
-    params->vts_reg_dirty = true;
 
     return SUCCESS;
 }
