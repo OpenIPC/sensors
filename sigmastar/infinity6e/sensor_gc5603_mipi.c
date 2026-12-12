@@ -52,7 +52,9 @@ SENSOR_DRV_ENTRY_IMPL_BEGIN_EX(gc5603);
 #define SENSOR_BAYERID CUS_BAYER_BG
 #define SENSOR_RGBIRID CUS_RGBIR_NONE
 #define SENSOR_ORIT CUS_ORIT_M0F0
-#define SENSOR_MAX_GAIN (128 * 1024)
+/* the top analog step, 63440, times the 2x digital gain cap: the vendor
+   driver advertised 128x and clamped every request above this to it */
+#define SENSOR_MAX_GAIN (63440 * 2)
 
 #define Preview_MCLK_SPEED CUS_CMU_CLK_27MHZ
 #define Preview_line_period 19047 // ns: 1750 lines at 30 fps
@@ -458,6 +460,11 @@ static int pCus_init(ms_cus_sensor* handle)
             msleep(10);
         }
     }
+    /* The table puts the readout back to its own orientation (M1F1). An
+       orientation set and written before a re-init would be lost while
+       GetOrien still reported it, so queue it again for the next frame. */
+    if (((gc5603_params*)handle->private_data)->orit != CUS_ORIT_M1F1)
+        ((gc5603_params*)handle->private_data)->orient_dirty = true;
     return SUCCESS;
 }
 
@@ -574,21 +581,30 @@ static int pCus_AEStatusNotify(ms_cus_sensor* handle, CUS_CAMSENSOR_AE_STATUS_NO
 {
     gc5603_params* params = (gc5603_params*)handle->private_data;
 
+    int ret = SUCCESS;
+
     if (status != CUS_FRAME_ACTIVE)
         return SUCCESS;
+    /* A batch the bus did not take stays queued and goes again next frame. */
     if (params->orient_dirty) {
-        SensorRegArrayW((I2C_ARRAY*)params->tMirror_reg, ARRAY_SIZE(mirror_reg));
-        msleep(20);
-        SensorRegArrayW((I2C_ARRAY*)params->tMirror_end_reg, ARRAY_SIZE(mirror_end_reg));
-        params->orient_dirty = false;
+        if (SensorRegArrayW((I2C_ARRAY*)params->tMirror_reg, ARRAY_SIZE(mirror_reg)) == SUCCESS) {
+            msleep(20);
+            if (SensorRegArrayW((I2C_ARRAY*)params->tMirror_end_reg, ARRAY_SIZE(mirror_end_reg)) == SUCCESS)
+                params->orient_dirty = false;
+        }
+        if (params->orient_dirty)
+            ret = FAIL;
     }
     if (params->dirty) {
-        SensorRegArrayW((I2C_ARRAY*)params->tGain_reg, ARRAY_SIZE(gain_reg));
-        SensorRegArrayW((I2C_ARRAY*)params->tExpo_reg, ARRAY_SIZE(expo_reg));
-        SensorRegArrayW((I2C_ARRAY*)params->tVts_reg, ARRAY_SIZE(vts_reg));
-        params->dirty = false;
+        int ok = SensorRegArrayW((I2C_ARRAY*)params->tGain_reg, ARRAY_SIZE(gain_reg)) == SUCCESS;
+        ok &= SensorRegArrayW((I2C_ARRAY*)params->tExpo_reg, ARRAY_SIZE(expo_reg)) == SUCCESS;
+        ok &= SensorRegArrayW((I2C_ARRAY*)params->tVts_reg, ARRAY_SIZE(vts_reg)) == SUCCESS;
+        if (ok)
+            params->dirty = false;
+        else
+            ret = FAIL;
     }
-    return SUCCESS;
+    return ret;
 }
 
 static int pCus_GetAEUSecs(ms_cus_sensor* handle, u32* us)
@@ -603,8 +619,13 @@ static int pCus_GetAEUSecs(ms_cus_sensor* handle, u32* us)
 static int pCus_SetAEUSecs(ms_cus_sensor* handle, u32 us)
 {
     gc5603_params* params = (gc5603_params*)handle->private_data;
-    u32 lines = (1000 * us) / Preview_line_period;
+    u32 lines;
 
+    /* what GetAEMinMaxUSecs promises; past it the 14-bit exposure and
+       frame-length fields would wrap */
+    if (us > 1000000 / Preview_MIN_FPS)
+        us = 1000000 / Preview_MIN_FPS;
+    lines = (1000 * us) / Preview_line_period;
     if (lines < 1)
         lines = 1;
     params->expo.line = lines;
@@ -692,8 +713,10 @@ static void gc5603_temperature(ms_cus_sensor* handle, gc5603_params* params, u32
     u16 lo, hi, temp, r455, r451;
     u8 level = 0;
 
-    SensorReg_Read(t[0].reg, &t[0].data);
-    SensorReg_Read(t[1].reg, &t[1].data);
+    /* No reading, no change: a failed read would look like a cold sensor
+       and lift the hot cap. The next gain update samples again. */
+    if (SensorReg_Read(t[0].reg, &t[0].data) != SUCCESS || SensorReg_Read(t[1].reg, &t[1].data) != SUCCESS)
+        return;
     lo = t[0].data;
     hi = t[1].data;
     temp = (hi << 8) | lo;
