@@ -498,7 +498,7 @@ static int pCus_init(ms_cus_sensor* handle)
             SENSOR_MSLEEP_(Sensor_init_table[i].data);
         } else {
             cnt = 0;
-            while (SensorReg_Write(Sensor_init_table[i].reg, Sensor_init_table[i].data) != SUCCESS && Sensor_init_table[i].reg != 0x20) {
+            while (SensorReg_Write(Sensor_init_table[i].reg, Sensor_init_table[i].data) != SUCCESS) {
                 cnt++;
                 // SENSOR_DMSG("Sensor_init_table -> Retry %d...\n",cnt);
                 if (cnt >= 10) {
@@ -690,18 +690,20 @@ static int pCus_AEStatusNotify(ms_cus_sensor* handle, CUS_CAMSENSOR_AE_STATUS_NO
     case CUS_FRAME_INACTIVE:
         if (params->orien_dirty) {
             handle->sensor_if_api->SetSkipFrame(handle->snr_pad_group, params->expo.fps, 3);
-            SensorRegArrayW((I2C_ARRAY*)params->tMirror_reg, ARRAY_SIZE(mirror_reg));
-            params->orien_dirty = false;
+            // A failed write stays dirty, so the next frame tries again
+            if (SensorRegArrayW((I2C_ARRAY*)params->tMirror_reg, ARRAY_SIZE(mirror_reg)) == SUCCESS)
+                params->orien_dirty = false;
         }
         break;
     case CUS_FRAME_ACTIVE:
         if (params->reg_dirty) {
-            SensorReg_Write(0xfd, 0x01); // page 1
-            SensorRegArrayW((I2C_ARRAY*)params->tExpo_reg, ARRAY_SIZE(expo_reg));
-            SensorRegArrayW((I2C_ARRAY*)params->tGain_reg, ARRAY_SIZE(gain_reg));
-            SensorRegArrayW((I2C_ARRAY*)params->tVts_reg, ARRAY_SIZE(vts_reg));
-            SensorReg_Write(0x01, 0x01); // latch the group
-            params->reg_dirty = false;
+            int ret = SensorReg_Write(0xfd, 0x01); // page 1
+            ret |= SensorRegArrayW((I2C_ARRAY*)params->tExpo_reg, ARRAY_SIZE(expo_reg));
+            ret |= SensorRegArrayW((I2C_ARRAY*)params->tGain_reg, ARRAY_SIZE(gain_reg));
+            ret |= SensorRegArrayW((I2C_ARRAY*)params->tVts_reg, ARRAY_SIZE(vts_reg));
+            ret |= SensorReg_Write(0x01, 0x01); // latch the group
+            if (ret == SUCCESS)
+                params->reg_dirty = false;
         }
         break;
     default:
@@ -739,7 +741,7 @@ static int pCus_SetAEUSecs(ms_cus_sensor* handle, u32 us)
         lines,
         params->expo.vts);
 
-    // lines <<= 4;
+    params->expo.lines = lines; // SetFPS keeps the frame longer than this
     params->tExpo_reg[0].data = (u16)((lines >> 8) & 0x00ff);
     params->tExpo_reg[1].data = (u16)((lines >> 0) & 0x00ff);
 
@@ -780,7 +782,7 @@ static int pCus_SetAEGain_cal(ms_cus_sensor* handle, u32 gain)
     params->tGain_reg[1].data = (gain16 >> 8) & 0x01; // 0x38 bit 0
 
     SENSOR_DMSG("[%s] set gain/regH/regL=%d/0x%x/0x%x\n", __FUNCTION__, gain, params->tGain_reg[0].data, params->tGain_reg[1].data);
-    // params->reg_dirty = true;
+    params->reg_dirty = true;
     return SUCCESS;
 }
 
@@ -797,7 +799,7 @@ static int pCus_SetAEGain(ms_cus_sensor* handle, u32 gain)
     else if (gain >= MAX_A_GAIN)
         gain = MAX_A_GAIN;
 
-    /* A Gain */
+    /* 16 steps per octave, the gain table of openhisilicon's superpix_sp2305 */
     if (gain < 1024) {
         gain = 1024;
     } else if ((gain >= 1024) && (gain < 2048)) {
