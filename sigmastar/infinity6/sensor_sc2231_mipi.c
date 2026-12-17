@@ -221,19 +221,20 @@ static I2C_ARRAY sc2231_init_seq[] = {
 
 /* What the sequence above leaves in the sensor, built from the same two
  * constants, so the first frame callback cannot push an exposure or a frame
- * length the sensor was never programmed for. */
-static I2C_ARRAY sc2231_expo_regs[] = {
+ * length the sensor was never programmed for. These are only the defaults:
+ * every pad keeps its own copy in sc2231_state. */
+static const I2C_ARRAY sc2231_expo_defaults[] = {
 	{ 0x3e00, ((SC2231_EXPO_HALF_LINES << 4) >> 16) & 0x0f },
 	{ 0x3e01, ((SC2231_EXPO_HALF_LINES << 4) >> 8) & 0xff },
 	{ 0x3e02, (SC2231_EXPO_HALF_LINES << 4) & 0xf0 },
 };
 
-static I2C_ARRAY sc2231_vts_regs[] = {
+static const I2C_ARRAY sc2231_vts_defaults[] = {
 	{ 0x320e, (SC2231_VTS >> 8) & 0xff },
 	{ 0x320f, SC2231_VTS & 0xff },
 };
 
-static I2C_ARRAY sc2231_gain_regs[] = {
+static const I2C_ARRAY sc2231_gain_defaults[] = {
 	{ 0x3e06, 0x00 },	/* digital gain, high bits */
 	{ 0x3e07, 0x80 },	/* digital gain, low bits */
 	{ 0x3e08, 0x03 },	/* coarse analogue gain */
@@ -241,18 +242,18 @@ static I2C_ARRAY sc2231_gain_regs[] = {
 };
 
 /* Mirror and flip share one register. */
-static I2C_ARRAY sc2231_orient_regs[] = {
+static const I2C_ARRAY sc2231_orient_defaults[] = {
 	{ 0x3221, 0x00 },
 };
 
 /* Noise reduction follows the analogue gain; see sc2231_set_gain(). */
-static I2C_ARRAY sc2231_nr_regs[] = {
+static const I2C_ARRAY sc2231_nr_defaults[] = {
 	{ 0x3634, 0x64 },
 	{ 0x3306, 0x44 },
 	{ 0x3301, 0x05 },
 };
 
-static I2C_ARRAY sc2231_pattern_regs[] = {
+static const I2C_ARRAY sc2231_pattern_defaults[] = {
 	{ 0x4501, 0xc0 },	/* bit 3 enables the test pattern */
 };
 
@@ -264,8 +265,18 @@ typedef struct {
 	u32 exposure;	/* half lines, the last value packed into 0x3e00..0x3e02 */
 	bool orient_pending;	/* 0x3221 changed, not pushed at a frame start */
 	bool window_pending;	/* exposure / gain / vts changed, not pushed yet */
-	bool nr_pending;	/* sc2231_nr_regs changed, not pushed yet */
+	bool nr_pending;	/* nr changed, not pushed yet */
 	CUS_CAMSENSOR_ORIT orit;
+
+	/* What this pad's sensor was last told, one copy per pad: chmap can put
+	 * more than one sensor on this module, and a shadow shared between them
+	 * would write one head's exposure, gain or frame length into the other. */
+	I2C_ARRAY expo[ARRAY_SIZE(sc2231_expo_defaults)];
+	I2C_ARRAY gain[ARRAY_SIZE(sc2231_gain_defaults)];
+	I2C_ARRAY vts_regs[ARRAY_SIZE(sc2231_vts_defaults)];
+	I2C_ARRAY orient[ARRAY_SIZE(sc2231_orient_defaults)];
+	I2C_ARRAY nr[ARRAY_SIZE(sc2231_nr_defaults)];
+	I2C_ARRAY pattern[ARRAY_SIZE(sc2231_pattern_defaults)];
 } sc2231_state;
 
 /* ---- talking to the sensor --------------------------------------------- */
@@ -285,27 +296,27 @@ static u32 sc2231_half_line_us(u32 half_lines)
 
 /* Pack a half-line count into the 20-bit field: 0x3e00 takes bits 19:16,
  * 0x3e01 bits 15:8 and 0x3e02 bits 7:0 with the low nibble fractional. */
-static void sc2231_pack_exposure(u32 half_lines)
+static void sc2231_pack_exposure(sc2231_state *st, u32 half_lines)
 {
 	u32 value = half_lines << 4;
 
-	sc2231_expo_regs[0].data = (value >> 16) & 0x0f;
-	sc2231_expo_regs[1].data = (value >> 8) & 0xff;
-	sc2231_expo_regs[2].data = value & 0xf0;
+	st->expo[0].data = (value >> 16) & 0x0f;
+	st->expo[1].data = (value >> 8) & 0xff;
+	st->expo[2].data = value & 0xf0;
 }
 
-static u32 sc2231_unpack_exposure(void)
+static u32 sc2231_unpack_exposure(const sc2231_state *st)
 {
 	u32 value = 0;
 
-	value |= (u32)(sc2231_expo_regs[0].data & 0x0f) << 16;
-	value |= (u32)(sc2231_expo_regs[1].data & 0xff) << 8;
-	value |= (u32)(sc2231_expo_regs[2].data & 0xf0);
+	value |= (u32)(st->expo[0].data & 0x0f) << 16;
+	value |= (u32)(st->expo[1].data & 0xff) << 8;
+	value |= (u32)(st->expo[2].data & 0xf0);
 	return value >> 4;
 }
 
 /* Did any byte of this group move since it was last sent? */
-static bool sc2231_group_changed(I2C_ARRAY *was, I2C_ARRAY *now, u32 n)
+static bool sc2231_group_changed(const I2C_ARRAY *was, const I2C_ARRAY *now, u32 n)
 {
 	u32 i;
 
@@ -315,12 +326,24 @@ static bool sc2231_group_changed(I2C_ARRAY *was, I2C_ARRAY *now, u32 n)
 	return false;
 }
 
-static void sc2231_group_copy(I2C_ARRAY *to, I2C_ARRAY *from, u32 n)
+/* The bytes of one group, leaving the register addresses where they are. */
+static void sc2231_group_copy(I2C_ARRAY *to, const I2C_ARRAY *from, u32 n)
 {
 	u32 i;
 
 	for (i = 0; i < n; i++)
 		to[i].data = from[i].data;
+}
+
+/* A pad starts from what the power-up sequence leaves behind. */
+static void sc2231_shadow_init(sc2231_state *st)
+{
+	memcpy(st->expo, sc2231_expo_defaults, sizeof(st->expo));
+	memcpy(st->gain, sc2231_gain_defaults, sizeof(st->gain));
+	memcpy(st->vts_regs, sc2231_vts_defaults, sizeof(st->vts_regs));
+	memcpy(st->orient, sc2231_orient_defaults, sizeof(st->orient));
+	memcpy(st->nr, sc2231_nr_defaults, sizeof(st->nr));
+	memcpy(st->pattern, sc2231_pattern_defaults, sizeof(st->pattern));
 }
 
 /* ---- forward declarations ---------------------------------------------- */
@@ -405,9 +428,11 @@ static int sc2231_get_id(ms_cus_sensor *handle, u32 *id)
 
 static int sc2231_set_pattern(ms_cus_sensor *handle, u32 mode)
 {
-	sc2231_pattern_regs[0].data = mode ? 0xc8 : 0xc0;
+	sc2231_state *st = (sc2231_state *)handle->private_data;
 
-	return SC2231_WRITE(sc2231_pattern_regs[0].reg, sc2231_pattern_regs[0].data);
+	st->pattern[0].data = mode ? 0xc8 : 0xc0;
+
+	return SC2231_WRITE(st->pattern[0].reg, st->pattern[0].data);
 }
 
 /* ---- start the stream -------------------------------------------------- */
@@ -448,9 +473,9 @@ static int sc2231_start(ms_cus_sensor *handle)
 	 * sensor, not whatever an earlier handle left behind. */
 	st->vts = SC2231_VTS;
 	st->exposure = SC2231_EXPO_HALF_LINES;
-	sc2231_vts_regs[0].data = (SC2231_VTS >> 8) & 0xff;
-	sc2231_vts_regs[1].data = SC2231_VTS & 0xff;
-	sc2231_pack_exposure(SC2231_EXPO_HALF_LINES);
+	st->vts_regs[0].data = (SC2231_VTS >> 8) & 0xff;
+	st->vts_regs[1].data = SC2231_VTS & 0xff;
+	sc2231_pack_exposure(st, SC2231_EXPO_HALF_LINES);
 
 	return SUCCESS;
 }
@@ -498,7 +523,9 @@ static int sc2231_res_set(ms_cus_sensor *handle, u32 idx)
 
 static int sc2231_get_orient(ms_cus_sensor *handle, CUS_CAMSENSOR_ORIT *orit)
 {
-	switch (sc2231_orient_regs[0].data) {
+	sc2231_state *st = (sc2231_state *)handle->private_data;
+
+	switch (st->orient[0].data) {
 	case 0x00:
 		*orit = CUS_ORIT_M0F0;
 		break;
@@ -524,16 +551,16 @@ static int sc2231_set_orient(ms_cus_sensor *handle, CUS_CAMSENSOR_ORIT orit)
 
 	switch (orit) {
 	case CUS_ORIT_M0F0:
-		sc2231_orient_regs[0].data = 0x00;
+		st->orient[0].data = 0x00;
 		break;
 	case CUS_ORIT_M1F0:
-		sc2231_orient_regs[0].data = 0x06;
+		st->orient[0].data = 0x06;
 		break;
 	case CUS_ORIT_M0F1:
-		sc2231_orient_regs[0].data = 0xe0;
+		st->orient[0].data = 0xe0;
 		break;
 	case CUS_ORIT_M1F1:
-		sc2231_orient_regs[0].data = 0xe6;
+		st->orient[0].data = 0xe6;
 		break;
 	default:
 		return SUCCESS;
@@ -550,7 +577,7 @@ static int sc2231_get_fps(ms_cus_sensor *handle)
 {
 	sc2231_state *st = (sc2231_state *)handle->private_data;
 	u32 max_fps = handle->video_res_supported.res[handle->video_res_supported.ulcur_res].max_fps;
-	u32 vts = ((u32)sc2231_vts_regs[0].data << 8) | sc2231_vts_regs[1].data;
+	u32 vts = ((u32)st->vts_regs[0].data << 8) | st->vts_regs[1].data;
 
 	if (st->fps >= 1000)
 		return (SC2231_VTS * max_fps * 1000) / vts;
@@ -581,8 +608,8 @@ static int sc2231_set_fps(ms_cus_sensor *handle, u32 fps)
 	else
 		vts = st->vts;
 
-	sc2231_vts_regs[0].data = (vts >> 8) & 0xff;
-	sc2231_vts_regs[1].data = vts & 0xff;
+	st->vts_regs[0].data = (vts >> 8) & 0xff;
+	st->vts_regs[1].data = vts & 0xff;
 	st->window_pending = true;
 
 	return SUCCESS;
@@ -599,7 +626,7 @@ static int sc2231_frame_notify(ms_cus_sensor *handle, CUS_CAMSENSOR_AE_STATUS_NO
 		return SUCCESS;
 
 	if (st->orient_pending) {
-		rc = SC2231_WRITE_ALL(sc2231_orient_regs, ARRAY_SIZE(sc2231_orient_regs));
+		rc = SC2231_WRITE_ALL(st->orient, ARRAY_SIZE(st->orient));
 		if (rc == SUCCESS)
 			st->orient_pending = false;
 		else
@@ -607,11 +634,11 @@ static int sc2231_frame_notify(ms_cus_sensor *handle, CUS_CAMSENSOR_AE_STATUS_NO
 	}
 
 	if (st->window_pending) {
-		rc = SC2231_WRITE_ALL(sc2231_expo_regs, ARRAY_SIZE(sc2231_expo_regs));
+		rc = SC2231_WRITE_ALL(st->expo, ARRAY_SIZE(st->expo));
 		if (rc == SUCCESS)
-			rc = SC2231_WRITE_ALL(sc2231_gain_regs, ARRAY_SIZE(sc2231_gain_regs));
+			rc = SC2231_WRITE_ALL(st->gain, ARRAY_SIZE(st->gain));
 		if (rc == SUCCESS)
-			rc = SC2231_WRITE_ALL(sc2231_vts_regs, ARRAY_SIZE(sc2231_vts_regs));
+			rc = SC2231_WRITE_ALL(st->vts_regs, ARRAY_SIZE(st->vts_regs));
 		if (rc == SUCCESS)
 			st->window_pending = false;
 		else
@@ -620,7 +647,7 @@ static int sc2231_frame_notify(ms_cus_sensor *handle, CUS_CAMSENSOR_AE_STATUS_NO
 
 	if (st->nr_pending) {
 		SC2231_WRITE(0x3812, 0x00);
-		rc = SC2231_WRITE_ALL(sc2231_nr_regs, ARRAY_SIZE(sc2231_nr_regs));
+		rc = SC2231_WRITE_ALL(st->nr, ARRAY_SIZE(st->nr));
 		/* 0x3812 latches every write that follows it. If the hold is left
 		 * on the sensor stops taking anything, so it comes off whether the
 		 * table above went out or not. */
@@ -639,18 +666,20 @@ static int sc2231_frame_notify(ms_cus_sensor *handle, CUS_CAMSENSOR_AE_STATUS_NO
 
 static int sc2231_get_exposure_us(ms_cus_sensor *handle, u32 *us)
 {
-	*us = sc2231_half_line_us(sc2231_unpack_exposure());
+	sc2231_state *st = (sc2231_state *)handle->private_data;
+
+	*us = sc2231_half_line_us(sc2231_unpack_exposure(st));
 	return SUCCESS;
 }
 
 static int sc2231_set_exposure_us(ms_cus_sensor *handle, u32 us)
 {
 	sc2231_state *st = (sc2231_state *)handle->private_data;
-	I2C_ARRAY was[ARRAY_SIZE(sc2231_expo_regs)];
+	I2C_ARRAY was[ARRAY_SIZE(st->expo)];
 	u64 want;
 	u32 half_lines, vts;
 
-	sc2231_group_copy(was, sc2231_expo_regs, ARRAY_SIZE(sc2231_expo_regs));
+	sc2231_group_copy(was, st->expo, ARRAY_SIZE(st->expo));
 
 	/* 64 bits: the AE's upper bound in nanoseconds does not fit in 32, and a
 	 * half-line count beyond 0xffff is not something the field holds --
@@ -671,11 +700,11 @@ static int sc2231_set_exposure_us(ms_cus_sensor *handle, u32 us)
 		vts = st->vts;
 
 	st->exposure = half_lines;
-	sc2231_pack_exposure(half_lines);
-	sc2231_vts_regs[0].data = (vts >> 8) & 0xff;
-	sc2231_vts_regs[1].data = vts & 0xff;
+	sc2231_pack_exposure(st, half_lines);
+	st->vts_regs[0].data = (vts >> 8) & 0xff;
+	st->vts_regs[1].data = vts & 0xff;
 
-	if (sc2231_group_changed(was, sc2231_expo_regs, ARRAY_SIZE(sc2231_expo_regs)))
+	if (sc2231_group_changed(was, st->expo, ARRAY_SIZE(st->expo)))
 		st->window_pending = true;
 
 	return SUCCESS;
@@ -694,12 +723,12 @@ static int sc2231_get_gain(ms_cus_sensor *handle, u32 *gain)
 static int sc2231_set_gain(ms_cus_sensor *handle, u32 gain)
 {
 	sc2231_state *st = (sc2231_state *)handle->private_data;
-	I2C_ARRAY gain_was[ARRAY_SIZE(sc2231_gain_regs)];
-	I2C_ARRAY nr_was[ARRAY_SIZE(sc2231_nr_regs)];
+	I2C_ARRAY gain_was[ARRAY_SIZE(st->gain)];
+	I2C_ARRAY nr_was[ARRAY_SIZE(st->nr)];
 	u32 coarse, fine_analog, digital_high, fine_digital;
 
-	sc2231_group_copy(gain_was, sc2231_gain_regs, ARRAY_SIZE(sc2231_gain_regs));
-	sc2231_group_copy(nr_was, sc2231_nr_regs, ARRAY_SIZE(sc2231_nr_regs));
+	sc2231_group_copy(gain_was, st->gain, ARRAY_SIZE(st->gain));
+	sc2231_group_copy(nr_was, st->nr, ARRAY_SIZE(st->nr));
 
 	if (gain < SC2231_MIN_GAIN)
 		gain = SC2231_MIN_GAIN;
@@ -755,36 +784,36 @@ static int sc2231_set_gain(ms_cus_sensor *handle, u32 gain)
 
 	/* The noise table follows the step the gain was on before this one. */
 	if (gain_was[2].data == 0x03 && gain_was[3].data <= 0x28) {
-		sc2231_nr_regs[0].data = 0x64;
-		sc2231_nr_regs[1].data = 0x44;
-		sc2231_nr_regs[2].data = 0x04;
+		st->nr[0].data = 0x64;
+		st->nr[1].data = 0x44;
+		st->nr[2].data = 0x04;
 	} else if (gain_was[2].data < 0x07) {
-		sc2231_nr_regs[0].data = 0x64;
-		sc2231_nr_regs[1].data = 0x68;
-		sc2231_nr_regs[2].data = 0x05;
+		st->nr[0].data = 0x64;
+		st->nr[1].data = 0x68;
+		st->nr[2].data = 0x05;
 	} else if (gain_was[2].data < 0x0f) {
-		sc2231_nr_regs[0].data = 0x64;
-		sc2231_nr_regs[1].data = 0x68;
-		sc2231_nr_regs[2].data = 0x05;
+		st->nr[0].data = 0x64;
+		st->nr[1].data = 0x68;
+		st->nr[2].data = 0x05;
 	} else if (gain_was[2].data < 0x1f) {
-		sc2231_nr_regs[0].data = 0x44;
-		sc2231_nr_regs[1].data = 0x68;
-		sc2231_nr_regs[2].data = 0x05;
+		st->nr[0].data = 0x44;
+		st->nr[1].data = 0x68;
+		st->nr[2].data = 0x05;
 	} else if (gain_was[2].data == 0x1f) {
-		sc2231_nr_regs[0].data = 0x24;
-		sc2231_nr_regs[1].data = 0x68;
-		sc2231_nr_regs[2].data = 0x05;
+		st->nr[0].data = 0x24;
+		st->nr[1].data = 0x68;
+		st->nr[2].data = 0x05;
 	}
 
-	sc2231_gain_regs[0].data = digital_high & 0x0f;
-	sc2231_gain_regs[1].data = fine_digital;
-	sc2231_gain_regs[2].data = coarse;
-	sc2231_gain_regs[3].data = fine_analog;
+	st->gain[0].data = digital_high & 0x0f;
+	st->gain[1].data = fine_digital;
+	st->gain[2].data = coarse;
+	st->gain[3].data = fine_analog;
 
-	if (sc2231_group_changed(nr_was, sc2231_nr_regs, ARRAY_SIZE(sc2231_nr_regs)))
+	if (sc2231_group_changed(nr_was, st->nr, ARRAY_SIZE(st->nr)))
 		st->nr_pending = true;
 
-	if (sc2231_group_changed(gain_was, sc2231_gain_regs, ARRAY_SIZE(sc2231_gain_regs)))
+	if (sc2231_group_changed(gain_was, st->gain, ARRAY_SIZE(st->gain)))
 		st->window_pending = true;
 
 	return SUCCESS;
@@ -924,6 +953,9 @@ int cus_camsensor_init_handle_linear(ms_cus_sensor *handle)
 	handle->pCus_sensor_setCaliData_gain_linearity = sc2231_set_gain_linearity;
 	handle->pCus_sensor_GetShutterInfo = sc2231_shutter_info;
 
+	/* Each pad starts from what the power-up sequence leaves behind, in its
+	 * own copy -- nothing here is shared with another pad. */
+	sc2231_shadow_init(st);
 	st->vts = SC2231_VTS;
 	st->fps = SC2231_FPS_MAX;
 	st->exposure = SC2231_EXPO_HALF_LINES;
