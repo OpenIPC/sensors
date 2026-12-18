@@ -4,8 +4,10 @@
  *
  * The register map, the 1920x1080@20fps power-up sequence, the exposure
  * encoding (20 bits in 0x3e00-0x3e02, four of them fractional, one count per
- * half line) and the gain ladder (0x3e06-0x3e09) follow Allwinner's sunxi-vin
- * sc2231_mipi.c; the sequence is that file's sensor_1080p20_regs[], unchanged:
+ * half line), the gain ladder (0x3e06-0x3e09 with the 0x3630/0x3632 pair the
+ * top digital step switches) and the 0x3812 group hold follow Allwinner's
+ * sunxi-vin sc2231_mipi.c; the sequence is that file's sensor_1080p20_regs[],
+ * bytes unchanged:
  *
  *     Copyright (c) 2017 by Allwinnertech Co., Ltd.
  *     http://www.allwinnertech.com
@@ -16,12 +18,12 @@
  *     it under the terms of the GNU General Public License version 2 as
  *     published by the Free Software Foundation.
  *
- * The glue around it -- the callbacks the SigmaStar sensor API asks for --
- * was written for this file.
+ * The HAL glue -- which callbacks exist, and in what order the power, CSI and
+ * AE calls go -- is written against include/drv_ms_cus_sensor.h.
  *
- * Two values come from the board rather than from a document: the MIPI link
- * is two lanes (0x3018 = 0x33 in the sequence agrees), and the AE range
- * handed to the ISP stays loose on purpose (see sc2231_exposure_range).
+ * Values that come from the board rather than from a document: the MIPI link
+ * is two lanes (0x3018 = 0x33 in the sequence agrees), and the line is 2200
+ * HTS at a 74.25 MHz pixel clock, 29.63 us either way.
  */
 
 #ifdef __cplusplus
@@ -51,7 +53,9 @@ SENSOR_DRV_ENTRY_IMPL_BEGIN_EX(SC2231);
 #define SC2231_I2C_FMT I2C_FMT_A16D8
 #define SC2231_MCLK CUS_CMU_CLK_27MHZ
 #define SC2231_MIPI_LANES 2
-#define SC2231_GAIN_MAX ((155 * 31) / 10)
+/* Gain is 1x = 1024, the way the ISP hands it over. Allwinner's ladder
+ * counts in sixteenths (16 = 1x) and tops out at 0x2000, 512x. */
+#define SC2231_GAIN_MAX 512
 #define SC2231_MIN_GAIN 1024
 
 /* 2200 HTS at a 74.25 MHz pixel clock: 29.63 us a line, both ways. */
@@ -234,23 +238,21 @@ static const I2C_ARRAY sc2231_vts_defaults[] = {
 	{ 0x320f, SC2231_VTS & 0xff },
 };
 
+/* What the sequence sets for 1x. The last pair is the one Allwinner's gain
+ * ladder flips at its top digital step: 0x40/0x88 below 512x, 0x4f/0xc8 from
+ * there on. */
 static const I2C_ARRAY sc2231_gain_defaults[] = {
 	{ 0x3e06, 0x00 },	/* digital gain, high bits */
 	{ 0x3e07, 0x80 },	/* digital gain, low bits */
 	{ 0x3e08, 0x03 },	/* coarse analogue gain */
 	{ 0x3e09, 0x20 },	/* fine analogue gain, 0x20..0x3f */
+	{ 0x3630, 0x40 },
+	{ 0x3632, 0x88 },
 };
 
 /* Mirror and flip share one register. */
 static const I2C_ARRAY sc2231_orient_defaults[] = {
 	{ 0x3221, 0x00 },
-};
-
-/* Noise reduction follows the analogue gain; see sc2231_set_gain(). */
-static const I2C_ARRAY sc2231_nr_defaults[] = {
-	{ 0x3634, 0x64 },
-	{ 0x3306, 0x44 },
-	{ 0x3301, 0x05 },
 };
 
 static const I2C_ARRAY sc2231_pattern_defaults[] = {
@@ -265,8 +267,9 @@ typedef struct {
 	u32 exposure;	/* half lines, the last value packed into 0x3e00..0x3e02 */
 	bool orient_pending;	/* 0x3221 changed, not pushed at a frame start */
 	bool window_pending;	/* exposure / gain / vts changed, not pushed yet */
-	bool nr_pending;	/* nr changed, not pushed yet */
 	CUS_CAMSENSOR_ORIT orit;
+	u32 gain_value;	/* what the AE last asked for, in 1x = 1024 */
+	u32 pad;	/* the pad this handle drives, from power on */
 
 	/* What this pad's sensor was last told, one copy per pad: chmap can put
 	 * more than one sensor on this module, and a shadow shared between them
@@ -275,7 +278,6 @@ typedef struct {
 	I2C_ARRAY gain[ARRAY_SIZE(sc2231_gain_defaults)];
 	I2C_ARRAY vts_regs[ARRAY_SIZE(sc2231_vts_defaults)];
 	I2C_ARRAY orient[ARRAY_SIZE(sc2231_orient_defaults)];
-	I2C_ARRAY nr[ARRAY_SIZE(sc2231_nr_defaults)];
 	I2C_ARRAY pattern[ARRAY_SIZE(sc2231_pattern_defaults)];
 } sc2231_state;
 
@@ -342,7 +344,6 @@ static void sc2231_shadow_init(sc2231_state *st)
 	memcpy(st->gain, sc2231_gain_defaults, sizeof(st->gain));
 	memcpy(st->vts_regs, sc2231_vts_defaults, sizeof(st->vts_regs));
 	memcpy(st->orient, sc2231_orient_defaults, sizeof(st->orient));
-	memcpy(st->nr, sc2231_nr_defaults, sizeof(st->nr));
 	memcpy(st->pattern, sc2231_pattern_defaults, sizeof(st->pattern));
 }
 
@@ -358,6 +359,11 @@ static int sc2231_set_gain(ms_cus_sensor *handle, u32 gain);
 static int sc2231_power_on(ms_cus_sensor *handle, u32 idx)
 {
 	ISensorIfAPI *sif = &handle->sensor_if_api;
+	sc2231_state *st = (sc2231_state *)handle->private_data;
+
+	/* The pad this handle drives; sc2231_start() needs it for the CSI
+	 * calls, which take the same index. */
+	st->pad = idx;
 
 	sif->PowerOff(idx, handle->pwdn_POLARITY);
 	sif->Reset(idx, handle->reset_POLARITY);
@@ -371,7 +377,7 @@ static int sc2231_power_on(ms_cus_sensor *handle, u32 idx)
 	sif->Reset(idx, !handle->reset_POLARITY);
 	CamOsMsSleep(1);
 
-	sif->PowerOff(idx, !handle->reset_POLARITY);
+	sif->PowerOff(idx, !handle->pwdn_POLARITY);
 	CamOsMsSleep(5);
 
 	return SUCCESS;
@@ -446,11 +452,12 @@ static int sc2231_start(ms_cus_sensor *handle)
 	for (i = 0; i < ARRAY_SIZE(sc2231_init_seq); i++) {
 		I2C_ARRAY *r = &sc2231_init_seq[i];
 
-		/* The stream-on entry also needs the CSI link up. */
+		/* The stream-on entry also needs the CSI link up, on the pad this
+		 * handle drives. */
 		if (r->reg == 0x0100 && r->data == 0x01) {
-			sif->SetCSI_Clk(0, CUS_CSI_CLK_216M);
-			sif->SetCSI_Lane(0, handle->interface_attr.attr_mipi.mipi_lane_num, 1);
-			sif->SetCSI_LongPacketType(0, 0, 0x1C00, 0);
+			sif->SetCSI_Clk(st->pad, CUS_CSI_CLK_216M);
+			sif->SetCSI_Lane(st->pad, handle->interface_attr.attr_mipi.mipi_lane_num, 1);
+			sif->SetCSI_LongPacketType(st->pad, 0, 0x1C00, 0);
 			SENSOR_MSLEEP(50);
 		}
 
@@ -466,16 +473,16 @@ static int sc2231_start(ms_cus_sensor *handle)
 		}
 	}
 
-	sc2231_set_orient(handle, st->orit);
-
-	/* The sequence has just rewritten VTS and exposure: the shadows and the
-	 * frame the AE works against follow the bytes that are now in the
-	 * sensor, not whatever an earlier handle left behind. */
+	/* The sequence has just rewritten exposure, gain (both registers the
+	 * ladder moves) and VTS: every shadow goes back to what the table left
+	 * in the sensor. Re-initialising with the handle still alive otherwise
+	 * leaves the shadow alone: the AE asks for the gain it already has,
+	 * sc2231_group_changed() sees no change, and the sensor stays at 1x
+	 * while the ISP believes the last gain is in force. */
+	sc2231_shadow_init(st);
 	st->vts = SC2231_VTS;
 	st->exposure = SC2231_EXPO_HALF_LINES;
-	st->vts_regs[0].data = (SC2231_VTS >> 8) & 0xff;
-	st->vts_regs[1].data = SC2231_VTS & 0xff;
-	sc2231_pack_exposure(st, SC2231_EXPO_HALF_LINES);
+	sc2231_set_orient(handle, st->orit);
 
 	return SUCCESS;
 }
@@ -634,28 +641,22 @@ static int sc2231_frame_notify(ms_cus_sensor *handle, CUS_CAMSENSOR_AE_STATUS_NO
 	}
 
 	if (st->window_pending) {
+		/* 0x3812 holds the writes that follow it so they land in one
+		 * frame: exposure, gain and frame length written separately show
+		 * up as single-frame brightness steps. Held open only around the
+		 * writes, and released whether they went out or not -- a hold
+		 * left on stops the sensor taking anything else. */
+		SC2231_WRITE(0x3812, 0x00);
 		rc = SC2231_WRITE_ALL(st->expo, ARRAY_SIZE(st->expo));
 		if (rc == SUCCESS)
 			rc = SC2231_WRITE_ALL(st->gain, ARRAY_SIZE(st->gain));
 		if (rc == SUCCESS)
 			rc = SC2231_WRITE_ALL(st->vts_regs, ARRAY_SIZE(st->vts_regs));
-		if (rc == SUCCESS)
-			st->window_pending = false;
-		else
-			printk_ratelimited(KERN_ERR "sc2231: exposure/gain write failed (%d), kept\n", rc);
-	}
-
-	if (st->nr_pending) {
-		SC2231_WRITE(0x3812, 0x00);
-		rc = SC2231_WRITE_ALL(st->nr, ARRAY_SIZE(st->nr));
-		/* 0x3812 latches every write that follows it. If the hold is left
-		 * on the sensor stops taking anything, so it comes off whether the
-		 * table above went out or not. */
 		hold = SC2231_WRITE(0x3812, 0x30);
 		if (rc == SUCCESS && hold == SUCCESS)
-			st->nr_pending = false;
+			st->window_pending = false;
 		else
-			printk_ratelimited(KERN_ERR "sc2231: noise table write failed (%d/%d), kept\n",
+			printk_ratelimited(KERN_ERR "sc2231: exposure/gain write failed (%d/%d), kept\n",
 					   rc, hold);
 	}
 
@@ -681,10 +682,11 @@ static int sc2231_set_exposure_us(ms_cus_sensor *handle, u32 us)
 
 	sc2231_group_copy(was, st->expo, ARRAY_SIZE(st->expo));
 
-	/* 64 bits: the AE's upper bound in nanoseconds does not fit in 32, and a
-	 * half-line count beyond 0xffff is not something the field holds --
-	 * packing it would drop the top bits and shorten the exposure in
-	 * silence. Clamp before anything is derived from the count. */
+	/* us is what the AE asks for, in microseconds; the register counts half
+	 * lines and the field is 16 bits of them, so the count is clamped here
+	 * before anything is derived from it -- packing a larger one would drop
+	 * the top bits and shorten the exposure in silence. 64 bits because us
+	 * times 2000 does not fit in 32. */
 	want = ((u64)us * 2000) / SC2231_LINE_NS;
 	if (want < 2)
 		want = 2;
@@ -715,105 +717,81 @@ static int sc2231_set_exposure_us(ms_cus_sensor *handle, u32 us)
 /* Gain is 1x = 1024. */
 static int sc2231_get_gain(ms_cus_sensor *handle, u32 *gain)
 {
-	/* The AE holds the gain it asked for; nothing reads it back out of the
-	 * sensor. Kept as it was. */
+	sc2231_state *st = (sc2231_state *)handle->private_data;
+
+	*gain = st->gain_value;
 	return SUCCESS;
 }
 
+/* Allwinner's sensor_s_gain() ladder, in the units the ISP uses: theirs
+ * counts gain in sixteenths (16 = 1x, 0x20 ... 0x2000), so a sixteenth is 64
+ * here. The analogue part is one coarse nibble at 0x3e08 and a fine byte at
+ * 0x3e09; past 16x the digital half at 0x3e06/0x3e07 takes over, and the last
+ * step also moves 0x3630/0x3632. */
 static int sc2231_set_gain(ms_cus_sensor *handle, u32 gain)
 {
 	sc2231_state *st = (sc2231_state *)handle->private_data;
-	I2C_ARRAY gain_was[ARRAY_SIZE(st->gain)];
-	I2C_ARRAY nr_was[ARRAY_SIZE(st->nr)];
-	u32 coarse, fine_analog, digital_high, fine_digital;
+	I2C_ARRAY was[ARRAY_SIZE(st->gain)];
+	u32 ana, coarse, fine_analog, digital_high, fine_digital;
+	bool top = false;
 
-	sc2231_group_copy(gain_was, st->gain, ARRAY_SIZE(st->gain));
-	sc2231_group_copy(nr_was, st->nr, ARRAY_SIZE(st->nr));
+	sc2231_group_copy(was, st->gain, ARRAY_SIZE(st->gain));
 
 	if (gain < SC2231_MIN_GAIN)
 		gain = SC2231_MIN_GAIN;
-	else if (gain >= SC2231_GAIN_MAX * 1024)
+	else if (gain > SC2231_GAIN_MAX * 1024)
 		gain = SC2231_GAIN_MAX * 1024;
 
-	if (gain < 2 * 1024) {
+	ana = gain / 64;
+	fine_digital = 0x80;
+	digital_high = 0x00;
+
+	if (ana < 0x20) {
 		coarse = 0x03;
-		fine_analog = gain >> 5;
-		digital_high = 0;
-		fine_digital = (gain << 2) / fine_analog;
-	} else if (gain < 4 * 1024) {
+		fine_analog = ana << 1;
+	} else if (ana < 0x40) {
 		coarse = 0x07;
-		fine_analog = gain >> 6;
-		digital_high = 0;
-		fine_digital = (gain << 1) / fine_analog;
-	} else if (gain < 8 * 1024) {
+		fine_analog = ana;
+	} else if (ana < 0x80) {
 		coarse = 0x0f;
-		fine_analog = gain >> 7;
-		digital_high = 0;
-		fine_digital = gain / fine_analog;
-	} else if (gain <= 16128) {
+		fine_analog = ana >> 1;
+	} else if (ana < 0x100) {
 		coarse = 0x1f;
-		fine_analog = gain >> 8;
-		digital_high = 0;
-		fine_digital = (gain >> 1) / fine_analog;
-	} else if (gain < 32256) {
-		coarse = 0x1f;
-		fine_analog = 0x3f;
-		digital_high = 0;
-		fine_digital = gain / 126;
-	} else if (gain < 63 * 1024) {
-		coarse = 0x1f;
-		fine_analog = 0x3f;
-		digital_high = 1;
-		fine_digital = gain / 252;
-	} else if (gain < 126 * 1024) {
-		coarse = 0x1f;
-		fine_analog = 0x3f;
-		digital_high = 3;
-		fine_digital = gain / 504;
-	} else if (gain < 252 * 1024) {
-		coarse = 0x1f;
-		fine_analog = 0x3f;
-		digital_high = 7;
-		fine_digital = gain / 1008;
+		fine_analog = ana >> 2;
 	} else {
 		coarse = 0x1f;
 		fine_analog = 0x3f;
-		digital_high = 0x0f;
-		fine_digital = gain / 2016;
-	}
-
-	/* The noise table follows the step the gain was on before this one. */
-	if (gain_was[2].data == 0x03 && gain_was[3].data <= 0x28) {
-		st->nr[0].data = 0x64;
-		st->nr[1].data = 0x44;
-		st->nr[2].data = 0x04;
-	} else if (gain_was[2].data < 0x07) {
-		st->nr[0].data = 0x64;
-		st->nr[1].data = 0x68;
-		st->nr[2].data = 0x05;
-	} else if (gain_was[2].data < 0x0f) {
-		st->nr[0].data = 0x64;
-		st->nr[1].data = 0x68;
-		st->nr[2].data = 0x05;
-	} else if (gain_was[2].data < 0x1f) {
-		st->nr[0].data = 0x44;
-		st->nr[1].data = 0x68;
-		st->nr[2].data = 0x05;
-	} else if (gain_was[2].data == 0x1f) {
-		st->nr[0].data = 0x24;
-		st->nr[1].data = 0x68;
-		st->nr[2].data = 0x05;
+		if (ana < 0x200) {
+			digital_high = 0x00;
+			fine_digital = ana >> 1;
+		} else if (ana < 0x400) {
+			digital_high = 0x01;
+			fine_digital = ana >> 2;
+		} else if (ana < 0x800) {
+			digital_high = 0x03;
+			fine_digital = ana >> 3;
+		} else if (ana < 0x1000) {
+			digital_high = 0x07;
+			fine_digital = ana >> 4;
+		} else if (ana < 0x2000) {
+			digital_high = 0x0f;
+			fine_digital = ana >> 5;
+		} else {
+			digital_high = 0x0f;
+			fine_digital = 0xfc;
+			top = true;
+		}
 	}
 
 	st->gain[0].data = digital_high & 0x0f;
 	st->gain[1].data = fine_digital;
 	st->gain[2].data = coarse;
 	st->gain[3].data = fine_analog;
+	st->gain[4].data = top ? 0x4f : 0x40;
+	st->gain[5].data = top ? 0xc8 : 0x88;
+	st->gain_value = gain;
 
-	if (sc2231_group_changed(nr_was, st->nr, ARRAY_SIZE(st->nr)))
-		st->nr_pending = true;
-
-	if (sc2231_group_changed(gain_was, st->gain, ARRAY_SIZE(st->gain)))
+	if (sc2231_group_changed(was, st->gain, ARRAY_SIZE(st->gain)))
 		st->window_pending = true;
 
 	return SUCCESS;
@@ -821,14 +799,12 @@ static int sc2231_set_gain(ms_cus_sensor *handle, u32 gain)
 
 /* ---- the ranges the AE is told about ----------------------------------- */
 
+/* Microseconds: the range the AE may ask for, from the shortest exposure the
+ * register takes up to one frame at SC2231_FPS_MIN. */
 static int sc2231_exposure_range(ms_cus_sensor *handle, u32 *min, u32 *max)
 {
-	/* Left loose on purpose. Handing the AE the range the encoder really
-	 * has -- 29 us up to (vts - 4) lines -- set it hunting and the picture
-	 * flickered on SSC325. Nothing beyond 0xffff half lines can reach the
-	 * register anyway: sc2231_set_exposure_us clamps before it packs. */
 	*min = 1;
-	*max = 1000000000 / SC2231_FPS_MIN;
+	*max = 1000000 / SC2231_FPS_MIN;
 	return SUCCESS;
 }
 
@@ -839,11 +815,10 @@ static int sc2231_gain_range(ms_cus_sensor *handle, u32 *min, u32 *max)
 	return SUCCESS;
 }
 
+/* Nanoseconds, as the ISP reads this struct: a line is SC2231_LINE_NS and
+ * the exposure register counts half lines, so the step is half a line. */
 static int sc2231_shutter_info(struct __ms_cus_sensor *handle, CUS_SHUTTER_INFO *info)
 {
-	/* Microseconds, but these are the values the AE wants to see rather than
-	 * converted ones: with the true 30 us minimum and 15 us step it hunted
-	 * and the picture flickered on SSC325. */
 	info->max = 1000000000 / SC2231_FPS_MIN;
 	info->min = SC2231_LINE_NS;
 	info->step = SC2231_LINE_NS / 2;
@@ -962,7 +937,8 @@ int cus_camsensor_init_handle_linear(ms_cus_sensor *handle)
 	st->orit = CUS_ORIT_M0F0;
 	st->orient_pending = false;
 	st->window_pending = false;
-	st->nr_pending = false;
+	st->gain_value = SC2231_MIN_GAIN;
+	st->pad = 0;
 
 	return SUCCESS;
 }
