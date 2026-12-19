@@ -18,8 +18,14 @@
  *     it under the terms of the GNU General Public License version 2 as
  *     published by the Free Software Foundation.
  *
- * The HAL glue -- which callbacks exist, and in what order the power, CSI and
- * AE calls go -- is written against include/drv_ms_cus_sensor.h.
+ * The HAL glue -- which callbacks exist -- is written against
+ * include/drv_ms_cus_sensor.h. The SigmaStar-specific part of it still
+ * follows sensor_sc2239_mipi.c in this directory: the exposure arithmetic
+ * (half lines from microseconds, the floor of 2, the frame growing to
+ * (half_lines + 9) / 2 when the exposure needs it), get_fps/set_fps, the
+ * power-on sequence, the CSI setup (216 MHz, LongPacketType 0x1C00, the 50 ms
+ * wait), the 29630 ns line period, and the shutter-info and AE-range
+ * callbacks. That file's header is a SigmaStar notice.
  *
  * Values that come from the board rather than from a document: the MIPI link
  * is two lanes (0x3018 = 0x33 in the sequence agrees), and the line is 2200
@@ -269,6 +275,7 @@ typedef struct {
 	bool window_pending;	/* exposure / gain / vts changed, not pushed yet */
 	CUS_CAMSENSOR_ORIT orit;
 	u32 gain_value;	/* what the AE last asked for, in 1x = 1024 */
+	u32 exposure_us;	/* ...and its exposure, in microseconds */
 	u32 pad;	/* the pad this handle drives, from power on */
 
 	/* What this pad's sensor was last told, one copy per pad: chmap can put
@@ -353,6 +360,7 @@ static int sc2231_start(ms_cus_sensor *handle);
 static int sc2231_set_orient(ms_cus_sensor *handle, CUS_CAMSENSOR_ORIT orit);
 static int sc2231_set_fps(ms_cus_sensor *handle, u32 fps);
 static int sc2231_set_gain(ms_cus_sensor *handle, u32 gain);
+static int sc2231_set_exposure_us(ms_cus_sensor *handle, u32 us);
 
 /* ---- power ------------------------------------------------------------- */
 
@@ -474,15 +482,22 @@ static int sc2231_start(ms_cus_sensor *handle)
 	}
 
 	/* The sequence has just rewritten exposure, gain (both registers the
-	 * ladder moves) and VTS: every shadow goes back to what the table left
-	 * in the sensor. Re-initialising with the handle still alive otherwise
-	 * leaves the shadow alone: the AE asks for the gain it already has,
-	 * sc2231_group_changed() sees no change, and the sensor stays at 1x
-	 * while the ISP believes the last gain is in force. */
+	 * ladder moves) and VTS, so every shadow goes back to what the table
+	 * left in the sensor -- and then the AE's last request goes back on top
+	 * of that. Without the second half, a re-init with the handle still
+	 * alive leaves the sensor at 1x and the default exposure until the AE
+	 * happens to call again (it may well not: the value it would ask for
+	 * is the one the ISP already thinks is in force), and a frame rate the
+	 * user lowered quietly reverts to SC2231_FPS_MAX. The setters also set
+	 * window_pending, so the first CUS_FRAME_ACTIVE pushes all of it. */
 	sc2231_shadow_init(st);
 	st->vts = SC2231_VTS;
 	st->exposure = SC2231_EXPO_HALF_LINES;
+	sc2231_set_fps(handle, st->fps);
+	sc2231_set_exposure_us(handle, st->exposure_us);
+	sc2231_set_gain(handle, st->gain_value);
 	sc2231_set_orient(handle, st->orit);
+	st->window_pending = true;
 
 	return SUCCESS;
 }
@@ -702,6 +717,7 @@ static int sc2231_set_exposure_us(ms_cus_sensor *handle, u32 us)
 		vts = st->vts;
 
 	st->exposure = half_lines;
+	st->exposure_us = sc2231_half_line_us(half_lines);
 	sc2231_pack_exposure(st, half_lines);
 	st->vts_regs[0].data = (vts >> 8) & 0xff;
 	st->vts_regs[1].data = vts & 0xff;
@@ -938,6 +954,7 @@ int cus_camsensor_init_handle_linear(ms_cus_sensor *handle)
 	st->orient_pending = false;
 	st->window_pending = false;
 	st->gain_value = SC2231_MIN_GAIN;
+	st->exposure_us = sc2231_half_line_us(SC2231_EXPO_HALF_LINES);
 	st->pad = 0;
 
 	return SUCCESS;
