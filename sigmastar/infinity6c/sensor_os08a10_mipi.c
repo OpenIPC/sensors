@@ -2415,8 +2415,8 @@ const I2C_ARRAY mirror_reg[] = {
 
 const I2C_ARRAY gain_reg[] = {
     {0x3508, 0x00},//long a-gain[13:8]
-    {0x3509, 0x70},//long a-gain[7:0]
-    {0x350A, 0x00},// d-gain[13:8]
+    {0x3509, 0x80},//long a-gain[7:0]
+    {0x350A, 0x04},// d-gain[13:8]
     {0x350B, 0x00},// d-gain[7:0]
 };
 
@@ -2461,8 +2461,8 @@ const I2C_ARRAY mirror_reg_DCG[] = {
 const static I2C_ARRAY gain_vc1_reg[] = {
     {0x350C, 0x00},//short
     {0x350D, 0x80},
-    {0x350E, 0x80},//Dgain
-    {0x350F, 0x80},
+    {0x350E, 0x04},//Dgain
+    {0x350F, 0x00},
 };
 
 const I2C_ARRAY expo_vc0_reg[] = {
@@ -3275,7 +3275,8 @@ static int OS08A10_SetVideoRes_HDR_DCG(ms_cus_sensor *handle, u32 res_idx)
 
 static int OS08A10_GetOrien(ms_cus_sensor *handle, CUS_CAMSENSOR_ORIT *orit) {
     os08A10_params *params = (os08A10_params *)handle->private_data;
-    return params->cur_orien;
+    *orit = params->cur_orien;
+    return SUCCESS;
 }
 
 static int OS08A10_SetOrien(ms_cus_sensor *handle, CUS_CAMSENSOR_ORIT orit)
@@ -3580,7 +3581,7 @@ static int OS08A10_GetAEUSecs(ms_cus_sensor *handle, u32 *us)
     lines |= (u32)(params->tExpo_reg[1].data&0xff)<<8;
     lines |= (u32)(params->tExpo_reg[2].data&0xff)<<0;
 
-    *us = (lines*Preview_line_period);
+    *us = (lines*Preview_line_period)/1000;
 
     return rc;
 }
@@ -3625,7 +3626,7 @@ static int OS08A10_GetAEUSecs_HDR_lef(ms_cus_sensor *handle, u32 *us)
     lines |= (u32)(params->tExpo_vc0_reg[0].data&0xff)<<8;
     lines |= (u32)(params->tExpo_vc0_reg[1].data&0xff)<<0;
 
-    *us = (lines*Preview_line_period_DCG);
+    *us = (lines*Preview_line_period_DCG)/1000;
 
     return rc;
 }
@@ -3666,7 +3667,7 @@ static int OS08A10_GetAEUSecs_HDR_sef(ms_cus_sensor *handle, u32 *us)
     lines |= (u32)(params->tExpo_vc1_reg[0].data&0xff)<<8;
     lines |= (u32)(params->tExpo_vc1_reg[1].data&0xff)<<0;
 
-    *us = (lines*Preview_line_period_DCG);
+    *us = (lines*Preview_line_period_DCG)/1000;
 
     return rc;
 }
@@ -3699,8 +3700,9 @@ static int OS08A10_SetAEUSecs_HDR_sef(ms_cus_sensor *handle, u32 us)
 // Gain: 1x = 1024
 static int OS08A10_GetAEGain(ms_cus_sensor *handle, u32* gain)
 {
+    os08A10_params *params = (os08A10_params *)handle->private_data;
 
-    //SENSOR_DMSG("[%s] get gain/reg0/reg1 (1024=1X)= %d/0x%x/0x%x\n", __FUNCTION__, *gain,params->tGain_reg[0].data,params->tGain_reg[1].data);
+    *gain = params->expo.final_gain;
     return SUCCESS;
 }
 
@@ -3714,6 +3716,7 @@ static int OS08A10_SetAEGain(ms_cus_sensor *handle, u32 gain)
 
     if (gain < 1024) gain = 1024;
     else if (gain >= SENSOR_MAX_GAIN) gain = SENSOR_MAX_GAIN;
+    params->expo.final_gain = gain;
 
     gain = (gain * handle->sat_mingain + 512)>>10; // need to add min sat gain
 
@@ -3780,6 +3783,7 @@ static int OS08A10_SetAEGain_HDR_sef(ms_cus_sensor *handle, u32 gain)
 
     if (gain < 1024) gain = 1024;
     else if (gain >= SENSOR_MAX_GAIN) gain = SENSOR_MAX_GAIN;
+    params->expo.final_gain = gain;
 
     gain = (gain * handle->sat_mingain + 512)>>10; // need to add min sat gain
 
@@ -3994,7 +3998,7 @@ int cus_camsensor_init_handle(ms_cus_sensor* drv_handle)
     handle->isp_type    = SENSOR_ISP_TYPE;  //ISP_SOC;
     //handle->data_fmt    = SENSOR_DATAFMT;   //CUS_DATAFMT_YUV;
     handle->sif_bus     = SENSOR_IFBUS_TYPE;//CUS_SENIF_BUS_PARL;
-    handle->data_prec   = SENSOR_DATAPREC;  //CUS_DATAPRECISION_8;
+    handle->data_prec   = CUS_DATAPRECISION_12;
     handle->data_mode   = SENSOR_DATAMODE;
     handle->bayer_id    = SENSOR_BAYERID;   //CUS_BAYER_GB;
     handle->RGBIR_id    = SENSOR_RGBIRID;
@@ -4099,6 +4103,7 @@ int cus_camsensor_init_handle(ms_cus_sensor* drv_handle)
     params->expo.vts=vts_30fps;
     params->expo.fps = 20;
     params->expo.lines = 1000;
+    params->expo.final_gain = SENSOR_MIN_GAIN;
     params->mirror_dirty = false;
     params->dirty = false;
 
@@ -4167,6 +4172,7 @@ int cus_camsensor_init_handle_hdr_dcg_sef(ms_cus_sensor* drv_handle)
     handle->pCus_sensor_SetVideoRes       = OS08A10_SetVideoRes_HDR_DCG;
     handle->pCus_sensor_GetFPS          = OS08A10_GetFPS_HDR_sef;
     handle->pCus_sensor_SetFPS          = OS08A10_SetFPS_HDR_sef;
+    handle->pCus_sensor_SetOrien          = OS08A10_SetOrien_HDR;
 
     handle->pCus_sensor_AEStatusNotify = OS08A10_AEStatusNotify_HDR_sef;
     handle->pCus_sensor_GetAEUSecs      = OS08A10_GetAEUSecs_HDR_sef;
@@ -4326,6 +4332,7 @@ int cus_camsensor_init_handle_hdr_dcg_lef(ms_cus_sensor* drv_handle)
     params->expo.vts=vts_30fps_DCG;
     params->expo.fps = 20;
     params->expo.lines = 1000;
+    params->expo.final_gain = SENSOR_MIN_GAIN;
     params->mirror_dirty = false;
     params->dirty = false;
 
