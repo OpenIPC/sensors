@@ -132,6 +132,7 @@ static struct { // LINEAR
     // Modify it based on number of support resolution
     enum { LINEAR_RES_1 = 0,
         LINEAR_RES_2,
+        LINEAR_RES_3,
         LINEAR_RES_END } mode;
     // Sensor Output Image info
     struct _senout {
@@ -147,7 +148,8 @@ static struct { // LINEAR
     } senstr;
 } imx347_mipi_linear[] = {
     { LINEAR_RES_1, { 2560, 1440, 3, 30 }, { 0, 0, 2560, 1440 }, { "2560x1440@30fps" } },
-    { LINEAR_RES_2, { 1280, 720, 3, 165 }, { 10, 0, 1420, 800 }, { "1420x800@165fps" } },
+    { LINEAR_RES_2, { 2560, 1440, 3, 60 }, { 0, 0, 2560, 1440 }, { "2560x1440@60fps" } },
+    { LINEAR_RES_3, { 1280, 720, 3, 165 }, { 10, 0, 1420, 800 }, { "1420x800@165fps" } },
 };
 
 static struct { // HDR
@@ -258,6 +260,8 @@ typedef struct {
     I2C_ARRAY tGain_hdr_dol_sef_reg[2];
     bool dirty;
     bool orien_dirty;
+    u32 pad; // the pad pCus_poweron was given
+    int (*started)(ms_cus_sensor* handle); // the linear init run since power-on
 } imx347_params;
 
 static int pCus_SetAEUSecs(ms_cus_sensor* handle, u32 us);
@@ -380,6 +384,116 @@ const static I2C_ARRAY Sensor_init_table_4lane_linear[] = {
     { 0x3A28, 0x27 }, // TLPX[9:0]
     { 0x3000, 0x00 }, // STANDBY Release
     { 0x3002, 0x00 }, // MASTER MODE Start
+};
+
+// All-pixel scan, 10 bit, CSI-2 4 lanes, INCK 27 MHz, LCG, master mode.
+// The sensor can run this at 90 fps (HMAX 500), but its 6.73 us lines overflow
+// the ISP of the SSC30KQ even at 384 MHz.
+const static I2C_ARRAY Sensor_init_table_4lane_60fps[] = {
+    { 0x3000, 0x01 }, // STANDBY
+    { 0x3002, 0x01 }, // XMSTA
+    { 0x300C, 0x42 }, // BCWAIT_TIME[7:0]
+    { 0x300D, 0x2E }, // CPWAIT_TIME[7:0]
+    { 0x3018, 0x00 }, // WINMODE: all pixels
+    { 0x3030, 0x72 }, // VMAX = 1650
+    { 0x3031, 0x06 },
+    { 0x3034, 0xEE }, // HMAX = 750 (10.101 us at 74.25 MHz)
+    { 0x3035, 0x02 },
+    { 0x3050, 0x00 }, // ADBIT: 10 bit
+    { 0x319D, 0x00 }, // MDBIT: 10 bit
+    { 0x3056, 0x02 }, // Y_OUT_SIZE = 1538
+    { 0x3057, 0x06 },
+    { 0x3058, 0x20 }, // SHR0[19:0]
+    { 0x3059, 0x03 },
+    { 0x30BE, 0x5E }, // -
+    { 0x30C6, 0x00 }, // BLACK_OFSET_ADR[12:0]
+    { 0x30CE, 0x00 }, // UNRD_LINE_MAX[12:0]
+    { 0x30D8, 0x4F }, // UNREAD_ED_ADR[12:0]
+    { 0x30D9, 0x64 },
+    { 0x30E8, 0x14 }, // low bit
+    { 0x3110, 0x02 }, // -
+    { 0x314C, 0xB0 }, // INCKSEL1[8:0]
+    { 0x315A, 0x02 }, // INCKSEL2[1:0]
+    { 0x3168, 0x8F }, // INCKSEL3[7:0]
+    { 0x316A, 0x7E }, // INCKSEL4[1:0]
+    { 0x319E, 0x01 }, // SYS_MODE[1:0]
+    { 0x31A1, 0x00 }, // XVS_DRV[1:0]
+    { 0x3202, 0x02 }, // -
+    { 0x3288, 0x22 }, // -
+    { 0x328A, 0x02 }, // -
+    { 0x328C, 0xA2 }, // -
+    { 0x328E, 0x22 }, // -
+    { 0x3415, 0x27 }, // -
+    { 0x3418, 0x27 }, // -
+    { 0x3428, 0xFE }, // -
+    { 0x349E, 0x6A }, // -
+    { 0x34A2, 0x9A }, // -
+    { 0x34A4, 0x8A }, // -
+    { 0x34A6, 0x8E }, // -
+    { 0x34AA, 0xD8 }, // -
+    { 0x3648, 0x01 }, // -
+    { 0x3678, 0x01 }, // -
+    { 0x367C, 0x69 }, // -
+    { 0x367E, 0x69 }, // -
+    { 0x3680, 0x69 }, // -
+    { 0x3682, 0x69 }, // -
+    { 0x371D, 0x05 }, // -
+    { 0x375D, 0x11 }, // -
+    { 0x375E, 0x43 }, // -
+    { 0x375F, 0x76 }, // -
+    { 0x3760, 0x07 }, // -
+    { 0x3768, 0x1B }, // -
+    { 0x3769, 0x1B }, // -
+    { 0x376A, 0x1A }, // -
+    { 0x376B, 0x19 }, // -
+    { 0x376C, 0x17 }, // -
+    { 0x376D, 0x0F }, // -
+    { 0x376E, 0x0B }, // -
+    { 0x376F, 0x0B }, // -
+    { 0x3770, 0x0B }, // -
+    { 0x3776, 0x89 }, // -
+    { 0x3777, 0x00 }, // -
+    { 0x3778, 0xCA }, // -
+    { 0x3779, 0x00 }, // -
+    { 0x377A, 0x45 }, // -
+    { 0x377B, 0x01 }, // -
+    { 0x377C, 0x56 }, // -
+    { 0x377D, 0x02 }, // -
+    { 0x377E, 0xFE }, // -
+    { 0x377F, 0x03 }, // -
+    { 0x3780, 0xFE }, // -
+    { 0x3781, 0x05 }, // -
+    { 0x3782, 0xFE }, // -
+    { 0x3783, 0x06 }, // -
+    { 0x3784, 0x7F }, // -
+    { 0x3788, 0x1F }, // -
+    { 0x378A, 0xCA }, // -
+    { 0x378B, 0x00 }, // -
+    { 0x378C, 0x45 }, // -
+    { 0x378D, 0x01 }, // -
+    { 0x378E, 0x56 }, // -
+    { 0x378F, 0x02 }, // -
+    { 0x3790, 0xFE }, // -
+    { 0x3791, 0x03 }, // -
+    { 0x3792, 0xFE }, // -
+    { 0x3793, 0x05 }, // -
+    { 0x3794, 0xFE }, // -
+    { 0x3795, 0x06 }, // -
+    { 0x3796, 0x7F }, // -
+    { 0x3798, 0xBF }, // -
+    { 0x3A01, 0x03 }, // LANEMODE: 4 lanes
+    { 0x3A18, 0x8F }, // TCLKPOST[9:0]
+    { 0x3A1A, 0x4F }, // TCLKPREPARE[9:0]
+    { 0x3A1C, 0x47 }, // TCLKTRAIL[9:0]
+    { 0x3A1E, 0x37 }, // TCLKZERO[9:0]
+    { 0x3A1F, 0x01 },
+    { 0x3A20, 0x4F }, // THSPREPARE[9:0]
+    { 0x3A22, 0x87 }, // THSZERO[9:0]
+    { 0x3A24, 0x4F }, // THSTRAIL[9:0]
+    { 0x3A26, 0x7F }, // THSEXIT[9:0]
+    { 0x3A28, 0x3F }, // TLPX[9:0]
+    { 0x3000, 0x00 }, // STANDBY
+    { 0x3002, 0x00 }, // XMSTA
 };
 
 // Vertical window of the crop mode, in lines
@@ -804,6 +918,10 @@ static CUS_MCLK_FREQ UseParaMclk(const char *mclk)
 static int pCus_poweron(ms_cus_sensor* handle, u32 idx)
 {
     ISensorIfAPI* sensor_if = handle->sensor_if_api;
+    imx347_params* params = (imx347_params*)handle->private_data;
+
+    params->pad = idx;
+    params->started = NULL;
 
     // Sensor power on sequence
     sensor_if->PowerOff(idx, handle->pwdn_POLARITY); // Powerdn Pull Low
@@ -930,6 +1048,24 @@ static int imx347_SetPatternMode(ms_cus_sensor* handle, u32 mode)
     return SUCCESS;
 }
 
+// The linear modes differ in MCLK, and none of their tables undoes what another
+// one wrote. Going from one to another on a powered sensor needs a power cycle.
+static void pCus_start_linear(ms_cus_sensor* handle)
+{
+    imx347_params* params = (imx347_params*)handle->private_data;
+
+    if (params->started && params->started != handle->pCus_sensor_init) {
+        CUS_CAMSENSOR_ORIT orient = handle->orient;
+
+        pCus_poweroff(handle, params->pad);
+        pCus_poweron(handle, params->pad);
+        handle->orient = orient; // pCus_poweroff clears it
+        params->orien_dirty = true;
+        params->dirty = true;
+    }
+    params->started = handle->pCus_sensor_init;
+}
+
 static int pCus_init_mipi4lane_linear(ms_cus_sensor* handle)
 {
     // imx347_params *params = (imx347_params *)handle->private_data;
@@ -939,6 +1075,8 @@ static int pCus_init_mipi4lane_linear(ms_cus_sensor* handle)
     /*     if (pCus_CheckSensorProductID(handle) == FAIL) {
             return FAIL;
         } */
+
+    pCus_start_linear(handle);
 
     for (i = 0; i < ARRAY_SIZE(Sensor_init_table_4lane_linear); i++) {
         if (Sensor_init_table_4lane_linear[i].reg == 0xffff) {
@@ -966,13 +1104,13 @@ static int pCus_init_mipi4lane_linear(ms_cus_sensor* handle)
     return SUCCESS;
 }
 
-static int pCus_init_mipi4lane_crop_165fps(ms_cus_sensor* handle)
+static int pCus_write_table(ms_cus_sensor* handle, const I2C_ARRAY* table, int len)
 {
     int i, cnt;
 
-    for (i = 0; i < ARRAY_SIZE(Sensor_init_table_4lane_crop_165fps); i++) {
+    for (i = 0; i < len; i++) {
         cnt = 0;
-        while (SensorReg_Write(Sensor_init_table_4lane_crop_165fps[i].reg, Sensor_init_table_4lane_crop_165fps[i].data) != SUCCESS) {
+        while (SensorReg_Write(table[i].reg, table[i].data) != SUCCESS) {
             cnt++;
             if (cnt >= 10) {
                 SENSOR_EMSG("[%s:%d]Sensor init fail!!\n", __FUNCTION__, __LINE__);
@@ -982,6 +1120,18 @@ static int pCus_init_mipi4lane_crop_165fps(ms_cus_sensor* handle)
     }
 
     return SUCCESS;
+}
+
+static int pCus_init_mipi4lane_60fps(ms_cus_sensor* handle)
+{
+    pCus_start_linear(handle);
+    return pCus_write_table(handle, Sensor_init_table_4lane_60fps, ARRAY_SIZE(Sensor_init_table_4lane_60fps));
+}
+
+static int pCus_init_mipi4lane_crop_165fps(ms_cus_sensor* handle)
+{
+    pCus_start_linear(handle);
+    return pCus_write_table(handle, Sensor_init_table_4lane_crop_165fps, ARRAY_SIZE(Sensor_init_table_4lane_crop_165fps));
 }
 
 static int pCus_init_mipi4lane_HDR_DOL(ms_cus_sensor* handle)
@@ -1083,6 +1233,16 @@ static int pCus_SetVideoRes(ms_cus_sensor* handle, u32 res_idx)
         break;
     case 1:
         handle->video_res_supported.ulcur_res = 1;
+        handle->pCus_sensor_init = pCus_init_mipi4lane_60fps;
+        vts_30fps = 1650;
+        params->expo.vts = vts_30fps;
+        params->expo.fps = 60;
+        Preview_line_period = 10101; // 16.67ms/1650 = 10101ns
+        handle->data_prec = CUS_DATAPRECISION_10;
+        handle->mclk = CUS_CMU_CLK_27MHZ;
+        break;
+    case 2:
+        handle->video_res_supported.ulcur_res = 2;
         handle->pCus_sensor_init = pCus_init_mipi4lane_crop_165fps;
         vts_30fps = 900;
         params->expo.vts = vts_30fps;
@@ -1092,6 +1252,17 @@ static int pCus_SetVideoRes(ms_cus_sensor* handle, u32 res_idx)
         handle->mclk = CUS_CMU_CLK_27MHZ; // the table's INCKSEL is for 27 MHz, 24 runs it 1/9 slow
         break;
     }
+
+    // AEStatusNotify writes the exposure and the VTS whenever anything changes,
+    // so neither may stay in the lines of the previous mode.
+    if (params->expo.expo_lef_us) {
+        pCus_SetAEUSecs(handle, params->expo.expo_lef_us);
+    } else {
+        params->tVts_reg[0].data = (params->expo.vts >> 16) & 0x0003;
+        params->tVts_reg[1].data = (params->expo.vts >> 8) & 0x00ff;
+        params->tVts_reg[2].data = (params->expo.vts >> 0) & 0x00ff;
+    }
+
     return SUCCESS;
 }
 
