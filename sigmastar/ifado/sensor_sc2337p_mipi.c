@@ -79,7 +79,8 @@ static int sc2337p_init(ss_cus_sensor *handle)
     }
 
     sc_set_orien(handle, params->orien);
-    sc_put_vts(params, params->vts);
+    sc_put_vts(params, sc_vts_for_line(params, sc_expo_lines(params), SC2337P_VTS_SPARE));
+    params->reg_dirty = true;
 
     return SENSOR_OK;
 }
@@ -116,7 +117,7 @@ static int sc2337p_set_fps(ss_cus_sensor *handle, u32 fps)
     }
 
     params->fps = fps;
-    sc_put_vts(params, params->vts);
+    sc_put_vts(params, sc_vts_for_line(params, sc_expo_lines(params), SC2337P_VTS_SPARE));
     params->reg_dirty = true;
 
     return SENSOR_OK;
@@ -140,7 +141,7 @@ static int sc2337p_set_us(ss_cus_sensor *handle, u32 us)
     }
 
     sc_put_expo(params, line);
-    sc_put_vts(params, line > params->vts - SC2337P_VTS_SPARE ? line + SC2337P_VTS_SPARE : params->vts);
+    sc_put_vts(params, sc_vts_for_line(params, line, SC2337P_VTS_SPARE));
 
     return SENSOR_OK;
 }
@@ -208,7 +209,6 @@ static int sc2337p_init_handle(ss_cus_sensor *handle)
     strscpy(handle->strSensorStreamName, "sc2337P_MIPI", sizeof(handle->strSensorStreamName));
 
     params->gain = SC2337P_GAIN_MIN;
-    params->line = 1000;
     sc_put_vts(params, SC2337P_VTS);
     params->expo_reg[1].data = 0x46;
 

@@ -5,7 +5,7 @@
 #define SC4336P_VTS_SPARE 8
 #define SC4336P_LINE_MIN  2
 #define SC4336P_GAIN_MIN  1024
-#define SC4336P_GAIN_MAX  (516 * 1024)
+#define SC4336P_GAIN_MAX  (480 * 1024)
 
 static const I2C_ARRAY sc4336p_init_regs[] = {
     {0x0103, 0x01}, {0x36e9, 0x80}, {0x37f9, 0x80}, {0x301f, 0x01}, {0x30b8, 0x44}, {0x3253, 0x10},
@@ -51,8 +51,9 @@ static int sc4336p_init(ss_cus_sensor *handle)
         return SENSOR_FAIL;
     }
 
-    sc_set_orien(handle, CUS_ORIT_M0F0);
-    sc_put_vts(params, params->vts);
+    sc_set_orien(handle, params->orien);
+    sc_put_vts(params, sc_vts_for_line(params, sc_expo_lines(params), SC4336P_VTS_SPARE));
+    params->reg_dirty = true;
 
     return SENSOR_OK;
 }
@@ -79,11 +80,6 @@ static int sc4336p_get_fps(ss_cus_sensor *handle)
     return sc_fps_from_vts(handle, SC4336P_VTS);
 }
 
-static u32 sc4336p_vts_for_line(struct sc_params *params, u32 line)
-{
-    return line > params->vts - SC4336P_VTS_SPARE ? line + SC4336P_VTS_SPARE : params->vts;
-}
-
 static int sc4336p_set_fps(ss_cus_sensor *handle, u32 fps)
 {
     struct sc_params *params = handle->private_data;
@@ -94,7 +90,7 @@ static int sc4336p_set_fps(ss_cus_sensor *handle, u32 fps)
     }
 
     params->fps = fps;
-    sc_put_vts(params, sc4336p_vts_for_line(params, params->line));
+    sc_put_vts(params, sc_vts_for_line(params, sc_expo_lines(params), SC4336P_VTS_SPARE));
     params->reg_dirty = true;
 
     return SENSOR_OK;
@@ -113,7 +109,7 @@ static int sc4336p_set_us(ss_cus_sensor *handle, u32 us)
     u32               line   = max_t(u32, us * 1000 / SC4336P_LINE_NS, SC4336P_LINE_MIN);
 
     sc_put_expo(params, line);
-    sc_put_vts(params, sc4336p_vts_for_line(params, line));
+    sc_put_vts(params, sc_vts_for_line(params, line, SC4336P_VTS_SPARE));
     params->reg_dirty = true;
 
     return SENSOR_OK;
@@ -132,7 +128,7 @@ static int sc4336p_set_gain(ss_cus_sensor *handle, u32 gain)
     u32               milli, step;
 
     gain  = clamp_t(u32, gain, SC4336P_GAIN_MIN, SC4336P_GAIN_MAX);
-    milli = min_t(u32, gain * 1000 / 1024, 480000);
+    milli = gain * 1000 / 1024;
     for (step = 0; step < ARRAY_SIZE(steps) - 1 && milli >= 2000 << step; step++)
     {
     }
@@ -171,7 +167,6 @@ static int sc4336p_init_handle(ss_cus_sensor *handle)
     params = handle->private_data;
     sc_init_handle(handle, sc4336p_modes, ARRAY_SIZE(sc4336p_modes));
 
-    params->line = SC4336P_VTS;
     sc_put_vts(params, SC4336P_VTS);
     params->expo_reg[1].data = 0x5d;
     params->expo_reg[2].data = 0x40;

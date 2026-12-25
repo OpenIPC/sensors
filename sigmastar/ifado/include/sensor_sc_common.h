@@ -20,7 +20,6 @@ struct sc_params
 {
     u32                vts;
     u32                fps;
-    u32                line;
     u32                gain;
     I2C_ARRAY          vts_reg[2];
     I2C_ARRAY          gain_reg[3];
@@ -57,10 +56,14 @@ static inline void sc_put_vts(struct sc_params *params, u32 vts)
 
 static inline void sc_put_expo(struct sc_params *params, u32 line)
 {
-    params->line             = line;
     params->expo_reg[0].data = (line >> 12) & 0x0f;
     params->expo_reg[1].data = (line >> 4) & 0xff;
     params->expo_reg[2].data = (line << 4) & 0xf0;
+}
+
+static inline u32 sc_vts_for_line(struct sc_params *params, u32 line, u32 spare)
+{
+    return line > params->vts - spare ? line + spare : params->vts;
 }
 
 static inline void sc_put_gain(struct sc_params *params, u16 again, u16 dgain, u16 fine)
