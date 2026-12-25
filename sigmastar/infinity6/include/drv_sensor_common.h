@@ -167,6 +167,12 @@ MODULE_PARM_DESC(hdr_lane_num, "sensor output lane number");
     }                                                                                       \
     static void __exit Name##_exit_driver(void)                                             \
     {                                                                                       \
+        int nCamID = 0;                                                                     \
+        /* or mhal goes on calling into the unloaded module */                              \
+        for (nCamID = 0; nCamID < 4; ++nCamID) {                                            \
+            if ((chmap >> nCamID) & 0x1)                                                    \
+                DrvSensorRelease(nCamID);                                                   \
+        }                                                                                   \
         pr_info("sensordrv exit");                                                          \
     }                                                                                       \
     subsys_initcall(Name##_init_driver);                                                    \
@@ -216,6 +222,8 @@ MODULE_PARM_DESC(hdr_lane_num, "sensor output lane number");
         int nCamID = 0;                                                                            \
         for (nCamID = 0; nCamID < 4; ++nCamID) {                                                   \
             if ((chmap >> nCamID) & 0x1) {                                                         \
+                /* before the private data mhal holds is freed */                                  \
+                DrvSensorRelease(nCamID);                                                          \
                 if (g_pData[nCamID]) {                                                             \
                     CamOsMemRelease((void*)g_pData[nCamID]);                                       \
                     g_pData[nCamID] = 0;                                                           \
