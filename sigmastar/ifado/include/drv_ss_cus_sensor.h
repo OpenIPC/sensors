@@ -417,6 +417,7 @@ struct __ISensorIfAPI
     int (*SetCSI_Clk)(u32, CUS_CSI_CLK);
     int (*SetCSI_Lane)(u32, u16, u8);
     int (*SetCSI_LongPacketType)(u32, u16, u16, u16);
+    int (*SetCSI_clk_data_skip)(u32, u8, u8);
     int (*SetCSI_hdr_mode)(u32, CUS_HDR_MODE, u8);
     int (*SetCSI_yuv_order_swap)(u32, u8);
     int (*SetCSI_waveform_calib)(u32, u8, u32);
@@ -440,7 +441,6 @@ struct __ISensorIfAPI
     s32 (*SlaveModeCtrl)(u32, CUS_SLAVE_MODE_CTRL_ID_e, void *);
     s32 (*NucModeCtrl)(u32, CUS_NUC_MODE_CTRL_ID_e, void *);
     s32 (*CsiCtrl)(u32, CUS_CSI_CTRL_ID_e, void *);
-    s32 (*SensorIrCtrl)(u32, CUS_SNR_IR_Attr_t *);
 } __attribute__((aligned(4)));
 
 typedef struct __ISensorIfAPI ISensorIfAPI;
