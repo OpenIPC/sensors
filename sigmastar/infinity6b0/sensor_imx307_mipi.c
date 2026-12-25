@@ -1504,7 +1504,6 @@ static int pCus_GetFPS(ms_cus_sensor* handle)
 
 static int pCus_SetFPS(ms_cus_sensor* handle, u32 fps)
 {
-    u32 vts = 0;
     imx307_params* params = (imx307_params*)handle->private_data;
     SENSOR_DMSG("\n\n[%s]", __FUNCTION__);
 
@@ -1532,13 +1531,6 @@ static int pCus_SetFPS(ms_cus_sensor* handle, u32 fps)
         SENSOR_DMSG("[%s] FPS %d out of range.\n", __FUNCTION__, fps);
         return FAIL;
     }
-    if (params->expo.expo_lines > params->expo.vts - 2) {
-        vts = params->expo.expo_lines + 8;
-    } else {
-        vts = params->expo.vts;
-    }
-
-    params->expo.vts = vts;
 
     pCus_SetAEUSecs(handle, params->expo.expo_lef_us);
 
@@ -1568,7 +1560,7 @@ static int pCus_GetFPS_HDR_DOL_SEF1(ms_cus_sensor* handle)
 
 static int pCus_SetFPS_HDR_DOL_SEF1(ms_cus_sensor* handle, u32 fps)
 {
-    u32 vts = 0, cur_vts_30fps = vts_30fps_HDR_DOL_4lane;
+    u32 cur_vts_30fps = vts_30fps_HDR_DOL_4lane;
     imx307_params* params = (imx307_params*)handle->private_data;
 
     if (2 == handle->interface_attr.attr_mipi.mipi_lane_num) {
@@ -1604,13 +1596,6 @@ static int pCus_SetFPS_HDR_DOL_SEF1(ms_cus_sensor* handle, u32 fps)
         return FAIL;
     }
 
-    if (params->expo.expo_lines > 2 * params->expo.vts - params->max_rhs1 - 3) {
-        vts = (params->expo.expo_lines + params->max_rhs1 + 3 + 1) / 2;
-    } else {
-        vts = params->expo.vts;
-    }
-
-    params->expo.vts = vts;
     pCus_SetAEUSecsHDR_DOL_SEF1(handle, params->expo.expo_sef_us);
     params->skip_cnt = 1;
     return SUCCESS;
@@ -2667,7 +2652,7 @@ static int pCus_GetFPS_hdr_dol_lef(ms_cus_sensor* handle)
 
 static int pCus_SetFPS_hdr_dol_lef(ms_cus_sensor* handle, u32 fps)
 {
-    u32 vts = 0, cur_vts_30fps = vts_30fps_HDR_DOL_4lane;
+    u32 cur_vts_30fps = vts_30fps_HDR_DOL_4lane;
     imx307_params* params = (imx307_params*)handle->private_data;
 
     if (2 == handle->interface_attr.attr_mipi.mipi_lane_num) {
@@ -2701,13 +2686,6 @@ static int pCus_SetFPS_hdr_dol_lef(ms_cus_sensor* handle, u32 fps)
         return FAIL;
     }
 
-    if (params->expo.expo_lines > 2 * params->expo.vts - params->max_rhs1 - 3) {
-        vts = (params->expo.expo_lines + params->max_rhs1 + 3 + 1) / 2;
-    } else {
-        vts = params->expo.vts;
-    }
-
-    params->expo.vts = vts;
     params->skip_cnt = 1;
     pCus_SetAEUSecsHDR_DOL_LEF(handle, params->expo.expo_lef_us);
 
