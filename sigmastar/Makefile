@@ -1,6 +1,9 @@
 ifeq ($(SENSOR_VERSION),infinity6c)
 	EXTRA_CFLAGS += -D SIGMASTAR_MARUKO
 endif
+ifeq ($(SENSOR_VERSION),ifado)
+	EXTRA_CFLAGS += -D SIGMASTAR_IFADO
+endif
 
 EXTRA_CFLAGS += -I $(PWD)/include -I $(KSRC)/drivers/sstar/include -D SENSOR_MODULE_VERSION=$(SENSOR_VERSION)
 obj-m := $(patsubst $(PWD)/%.c,%.o,$(wildcard $(PWD)/sensor_config.c)) $(patsubst $(PWD)/%.c,%.o,$(wildcard $(PWD)/*$(OPENIPC_SNS_MODEL)*.c))

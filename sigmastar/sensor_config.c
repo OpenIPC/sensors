@@ -4,6 +4,9 @@
 #include <linux/semaphore.h>
 #include <linux/uaccess.h>
 #include "cam_os_wrapper.h"
+#ifdef SIGMASTAR_IFADO
+#include "drv_ss_cus_sensor.h"
+#endif
 
 #define DEVICE_NAME "srcfg"
 #define DRV_VERSION "1.0"
@@ -11,7 +14,12 @@
 static struct semaphore sem;
 static unsigned char gsrcfg[64] = {0};
 
-#ifdef SIGMASTAR_MARUKO
+#if defined(SIGMASTAR_IFADO)
+extern s32 HalSnrSetIoPad(u32 nSNRPadID, u32 eBusType, u32 nPara);
+extern s32 DRV_SENSOR_IF_SetSensorMCLK(u32 nSNRPadID, u8 bONOFF, CUS_MCLK_FREQ eMclk);
+extern s32 HalSnrSetPdwn(u32 nSNRPadID, u32 eBusType, u32 OnOff);
+extern s32 HalSnrSetRst(u32 nSNRPadID, u32 eBusType, u32 OnOff);
+#elif defined(SIGMASTAR_MARUKO)
 extern s32 DrvVifInit(void);
 extern s32 DrvVifSetIoPad(u32 nSNRPadID, u32 eBusType, u32 nPara);
 extern s32 DrvVifSetMclk(u32 nSNRPadID, u32 eBusType, u8 nOnOff, u32 nMclk);
@@ -25,6 +33,29 @@ extern s32 DrvVif_SensorPdwn(u32 nSNRPadID, u32 ePOL);
 extern s32 DrvVif_SensorReset(u32 nSNRPadID, u32 ePOL);
 #endif
 
+#ifdef SIGMASTAR_IFADO
+#define MCLK_COUNT 11
+
+static const CUS_MCLK_FREQ mclk_freq[MCLK_COUNT] = {
+	CUS_CMU_CLK_27MHZ, CUS_CMU_CLK_72MHZ, CUS_CMU_CLK_61P7MHZ, CUS_CMU_CLK_54MHZ,
+	CUS_CMU_CLK_48MHZ, CUS_CMU_CLK_43P2MHZ, CUS_CMU_CLK_36MHZ, CUS_CMU_CLK_24MHZ,
+	CUS_CMU_CLK_21P6MHZ, CUS_CMU_CLK_12MHZ, CUS_CMU_CLK_5P4MHZ,
+};
+
+static int do_sensor_cfg(int SnrIdx, int BusType, int LaneNum, int MclkIdx, int Pdwn, int Rst) {
+	int on = MclkIdx >= 0 && MclkIdx < MCLK_COUNT;
+
+	HalSnrSetIoPad(SnrIdx, BusType, LaneNum);
+	DRV_SENSOR_IF_SetSensorMCLK(SnrIdx, on, on ? mclk_freq[MclkIdx] : CUS_CMU_CLK_27MHZ);
+	HalSnrSetPdwn(SnrIdx, BusType, Pdwn ? 1 : 0);
+	HalSnrSetRst(SnrIdx, BusType, Rst ? 1 : 0);
+
+	printk("Sensor configuration: ID=%u, Bus=%u, Lane=%u, MCLK=%d, PWD_PIN=%u, RST_PIN=%u\n",
+		SnrIdx, BusType, LaneNum, on ? MclkIdx : -1, Pdwn, Rst);
+
+	return 0;
+}
+#else
 static int do_sensor_cfg(int SnrIdx, int BusType, int LaneNum, int MclkIdx, int Pdwn, int Rst) {
 	switch (MclkIdx) {
 		case 0:
@@ -84,6 +115,7 @@ static int do_sensor_cfg(int SnrIdx, int BusType, int LaneNum, int MclkIdx, int 
 
 	return 0;
 }
+#endif
 
 static int srcfg_open(struct inode *inode, struct file *file) {
 	return 0;
