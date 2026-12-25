@@ -163,7 +163,9 @@ static ssize_t srcfg_write(struct file *filp, const char __user *buff, size_t co
 	argp = (void __user *)buff;
 
 	memset(gsrcfg, 0, sizeof(gsrcfg));
-	if (copy_from_user(gsrcfg, argp, count)) {
+	if (count >= sizeof(gsrcfg)) {
+		ret = -EINVAL;
+	} else if (copy_from_user(gsrcfg, argp, count)) {
 		ret = -EFAULT;
 	} else {
 		*ppos += count;
@@ -178,6 +180,10 @@ static ssize_t srcfg_write(struct file *filp, const char __user *buff, size_t co
 			srcfg, &SnrIdx, &BusType, &LaneNum, &MclkIdx, &Pdwn, &Rst);
 	}
 	up(&sem);
+
+	if (ret < 0) {
+		return ret;
+	}
 
 	if (help) {
 		printk("SensorId BusType MclkIdx PwdPin RstPin\n"
