@@ -665,8 +665,8 @@ const static I2C_ARRAY Sensor_init_table_4lane_5m30fps[] =
     {0x3030,0x1D},  //VMAX //1194 :4500 //101D: 4125
     {0x3031,0x10},  //VMAX
     {0x3032,0x00},  //VMAX
-    {0x3034,0x58},  //HMAX  Stock:0x0258   //2D0h: 720  //226h: 550
-    {0x3035,0x02},  //HMAX 0x0208 35 fps
+    {0x3034,0xB8},  //HMAX  Stock:0x0258   //2D0h: 720  //226h: 550
+    {0x3035,0x01},  //HMAX 0x0208 35 fps
     {0x314C,0xB0},
     {0x315A,0x02},
     {0x3168,0x8F},
@@ -3686,9 +3686,9 @@ static int pCus_SetVideoRes(ms_cus_sensor *handle, u32 res_idx)
                 invalid_lane_num = 1;
             }
 
-            vts_30fps  = 4125;
-            Preview_MAX_FPS = 30;
-            Preview_line_period = 8080;
+            vts_30fps  = 4219;
+            Preview_MAX_FPS = 40;
+            Preview_line_period = 5926; // HMAX 0x01B8 at 74.25 MHz
             break;
         case 2:
             handle->video_res_supported.ulcur_res = 2;
