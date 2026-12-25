@@ -432,7 +432,7 @@ const static I2C_ARRAY Sensor_init_table_2lane_5m30fps[] =
     {0xffff,0x14},  //delay
     {0x300C,0x42},  //BCWAIT_TIME
     {0x300D,0x2E},  //CPWAIT_TIME
-    {0x3030,0x1D},  //VMAX //1194 :4500 //101D: 4125
+    {0x3030,0x7B},  //VMAX //107B: 4219
     {0x3031,0x10},  //VMAX
     {0x3032,0x00},  //VMAX
     {0x3034,0xB8},  //HMAX   0x0258=>30fps   //2D0h: 720  //226h: 550   
@@ -662,7 +662,7 @@ const static I2C_ARRAY Sensor_init_table_4lane_5m30fps[] =
     {0xffff,0x14},  //delay
     {0x300C,0x42},
     {0x300D,0x2E},
-    {0x3030,0x1D},  //VMAX //1194 :4500 //101D: 4125
+    {0x3030,0x7B},  //VMAX //107B: 4219
     {0x3031,0x10},  //VMAX
     {0x3032,0x00},  //VMAX
     {0x3034,0xB8},  //HMAX  Stock:0x0258   //2D0h: 720  //226h: 550
@@ -3669,6 +3669,9 @@ static int pCus_SetVideoRes(ms_cus_sensor *handle, u32 res_idx)
             vts_30fps = 4950;
             Preview_MAX_FPS = 25;
             Preview_line_period  = 8080;
+            params->tVts_reg[0].data = (vts_30fps >> 16) & 0x0F;
+            params->tVts_reg[1].data = (vts_30fps >> 8)  & 0xFF;
+            params->tVts_reg[2].data = (vts_30fps >> 0)  & 0xFF;
             break;
         case 1:
             handle->video_res_supported.ulcur_res = 1;
@@ -3689,6 +3692,9 @@ static int pCus_SetVideoRes(ms_cus_sensor *handle, u32 res_idx)
             vts_30fps  = 4219;
             Preview_MAX_FPS = 40;
             Preview_line_period = 5926; // HMAX 0x01B8 at 74.25 MHz
+            params->tVts_reg[0].data = (vts_30fps >> 16) & 0x0F;
+            params->tVts_reg[1].data = (vts_30fps >> 8)  & 0xFF;
+            params->tVts_reg[2].data = (vts_30fps >> 0)  & 0xFF;
             break;
         case 2:
             handle->video_res_supported.ulcur_res = 2;
