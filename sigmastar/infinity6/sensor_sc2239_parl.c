@@ -23,10 +23,13 @@ extern "C" {
 #include <cam_os_wrapper.h>
 #include <drv_ms_cus_sensor.h>
 #include <drv_sensor.h>
+#include <drv_sensor_common.h>
 #include <linux/delay.h>
 #ifdef __cplusplus
 }
 #endif
+
+SENSOR_DRV_ENTRY_IMPL_BEGIN_EX(sc2239);
 
 //#define _DEBUG_
 
@@ -804,11 +807,6 @@ static int sc2239GetShutterInfo(struct __ms_cus_sensor* handle, CUS_SHUTTER_INFO
 int sc2239ReleaseHandle(ms_cus_sensor* handle)
 {
     SENSOR_DMSG("[%s]\n", __FUNCTION__);
-    if (handle && handle->private_data) {
-        SENSOR_IMSG("[%s] release handle 0x%x, private data %x\n", __FUNCTION__, (int)handle, (int)handle->private_data);
-        CamOsMemRelease(handle->private_data);
-        handle->private_data = NULL;
-    }
     return SUCCESS;
 }
 
@@ -822,8 +820,11 @@ int sc2239InitHandle(ms_cus_sensor* drv_handle)
     }
 
     SENSOR_DMSG("[%s]\n", __FUNCTION__);
-    // private data allocation & init
-    handle->private_data = CamOsMemCalloc(1, sizeof(sc2239_params));
+    // allocated and freed by SENSOR_DRV_ENTRY_IMPL_END_EX
+    if (handle->private_data == NULL) {
+        SENSOR_EMSG("[%s] Private data is empty!\n", __FUNCTION__);
+        return FAIL;
+    }
     params = (sc2239_params*)handle->private_data;
 
     ////////////////////////////////////
@@ -935,39 +936,8 @@ int sc2239InitHandle(ms_cus_sensor* drv_handle)
     return SUCCESS;
 }
 
-/******************** Linux kernel library *******************/
-int chmap = 0;
-module_param(chmap, int, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
-MODULE_PARM_DESC(chmap, "VIF channel mapping");
-
-static int __init sigmastar_sc2239_init_driver(void)
-{
-    int nCamID = 0;
-    for (nCamID = 0; nCamID < 4; ++nCamID) {
-        if ((chmap >> nCamID) & 0x1) // if bitmap bit is 1, register sensor
-        {
-            DrvRegisterSensorDriver(nCamID, sc2239InitHandle);
-            pr_info("Connect %s linear to vif channel-%d\n", __FUNCTION__, nCamID);
-        }
-    }
-    return 0;
-}
-static void __exit sigmastar_sc2239_exit_driver(void)
-{
-    int nCamID = 0;
-    for (nCamID = 0; nCamID < 4; ++nCamID) {
-        if ((chmap >> nCamID) & 0x1) // if bitmap bit is 1, register sensor
-        {
-            DrvSensorRelease(nCamID);
-            pr_info("Release sensor with CamID %d\n", nCamID);
-        }
-    }
-    pr_info("sensordrv exit");
-}
-
-subsys_initcall(sigmastar_sc2239_init_driver);
-module_exit(sigmastar_sc2239_exit_driver);
-
-MODULE_DESCRIPTION("Sensor_sc2239");
-MODULE_AUTHOR("SigmaStar");
-MODULE_LICENSE("GPL");
+SENSOR_DRV_ENTRY_IMPL_END_EX(sc2239,
+    sc2239InitHandle,
+    NULL,
+    NULL,
+    sc2239_params);
