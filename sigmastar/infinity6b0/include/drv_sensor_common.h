@@ -172,6 +172,9 @@ module_param(i2c_slave_id, int, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
 MODULE_PARM_DESC(i2c_slave_id, "sensor i2c slave id");
 
 #define SENSOR_DRV_ENTRY_IMPL_END(Name, LinearEntry, HdrSefEntry, HdrLefEntry)                      \
+    /* The pads mhal took from this module. chmap can be written after loading,                     \
+       and mhal refuses a pad that another driver holds. */                                         \
+    static unsigned int Name##_pads;                                                                \
     static int __init Name##_init_driver(void)                                                      \
     {                                                                                               \
         int nCamID = 0;                                                                             \
@@ -187,17 +190,19 @@ MODULE_PARM_DESC(i2c_slave_id, "sensor i2c slave id");
         for (nCamID = 0; nCamID < 4; ++nCamID) {                                                    \
             if ((chmap >> nCamID) & 0x1) {                                                          \
                 if (p0) {                                                                           \
-                    DrvRegisterSensorDriver(nCamID, LinearEntry);                                   \
+                    if (DrvRegisterSensorDriver(nCamID, LinearEntry) != SUCCESS)                    \
+                        continue;                                                                   \
+                    Name##_pads |= 1u << nCamID;                                                    \
                     DrvRegisterSensorI2CSlaveID(nCamID, (i2c_slave_id >> (nCamID * 8)) & 0xFF);     \
                     pr_info("Connect %s linear to sensor pad %d\n", __FUNCTION__, nCamID);          \
                 }                                                                                   \
-                if (p1) {                                                                           \
-                    DrvRegisterPlaneDriver(nCamID, 1, HdrSefEntry);                                 \
+                if (p1 && DrvRegisterPlaneDriver(nCamID, 1, HdrSefEntry) == SUCCESS) {              \
+                    Name##_pads |= 1u << nCamID;                                                    \
                     DrvRegisterPlaneI2CSlaveID(nCamID, 1, (i2c_slave_id >> (nCamID * 8)) & 0xFF);   \
                     pr_info("Connect %s SEF to vif sensor pad %d\n", __FUNCTION__, nCamID);         \
                 }                                                                                   \
-                if (p2) {                                                                           \
-                    DrvRegisterPlaneDriver(nCamID, 0, HdrLefEntry);                                 \
+                if (p2 && DrvRegisterPlaneDriver(nCamID, 0, HdrLefEntry) == SUCCESS) {              \
+                    Name##_pads |= 1u << nCamID;                                                    \
                     DrvRegisterPlaneI2CSlaveID(nCamID, 0, (i2c_slave_id >> (nCamID * 8)) & 0xFF);   \
                     pr_info("Connect %s LEF to sensor pad %d\n", __FUNCTION__, nCamID);             \
                 }                                                                                   \
@@ -207,6 +212,12 @@ MODULE_PARM_DESC(i2c_slave_id, "sensor i2c slave id");
     }                                                                                               \
     static void __exit Name##_exit_driver(void)                                                     \
     {                                                                                               \
+        int nCamID = 0;                                                                             \
+        /* or mhal goes on calling into the unloaded module */                                      \
+        for (nCamID = 0; nCamID < 4; ++nCamID) {                                                    \
+            if (Name##_pads & (1u << nCamID))                                                       \
+                DrvSensorRelease(nCamID);                                                           \
+        }                                                                                           \
         pr_info("sensordrv exit");                                                                  \
     }                                                                                               \
     subsys_initcall(Name##_init_driver);                                                            \
@@ -225,6 +236,8 @@ MODULE_PARM_DESC(i2c_slave_id, "sensor i2c slave id");
 #define MAX_CAMID_LEN 4
 #define SENSOR_DRV_ENTRY_IMPL_END_EX(Name, LinearEntry, HdrSefEntry, HdrLefEntry, PrivateDataType)    \
     static PrivateDataType* g_pData[2][MAX_CAMID_LEN] = { { 0, 0, 0, 0 }, { 0, 0, 0, 0 } };           \
+    /* as in SENSOR_DRV_ENTRY_IMPL_END */                                                             \
+    static unsigned int Name##_pads;                                                                  \
     static int __init Name##_init_driver(void)                                                        \
     {                                                                                                 \
         int nCamID = 0;                                                                               \
@@ -241,22 +254,30 @@ MODULE_PARM_DESC(i2c_slave_id, "sensor i2c slave id");
             if ((chmap >> nCamID) & 0x1) {                                                            \
                 if (p0) {                                                                             \
                     void* pData = CamOsMemAlloc(sizeof(PrivateDataType));                             \
+                    if (!pData)                                                                       \
+                        continue;                                                                     \
                     memset(pData, 0, sizeof(PrivateDataType));                                        \
-                    DrvRegisterSensorDriverEx(nCamID, LinearEntry, pData);                            \
+                    if (DrvRegisterSensorDriverEx(nCamID, LinearEntry, pData) != SUCCESS) {           \
+                        CamOsMemRelease(pData);                                                       \
+                        continue;                                                                     \
+                    }                                                                                 \
+                    Name##_pads |= 1u << nCamID;                                                      \
                     DrvRegisterSensorI2CSlaveID(nCamID, (i2c_slave_id >> (nCamID * 8)) & 0xFF);       \
                     pr_info("Connect %s linear to sensor pad %d\n", __FUNCTION__, nCamID);            \
                     g_pData[0][nCamID] = pData;                                                       \
                 }                                                                                     \
                 if (p1 || p2) {                                                                       \
                     void* pData = CamOsMemAlloc(sizeof(PrivateDataType));                             \
+                    if (!pData)                                                                       \
+                        continue;                                                                     \
                     memset(pData, 0, sizeof(PrivateDataType));                                        \
-                    if (p1) {                                                                         \
-                        DrvRegisterPlaneDriverEx(nCamID, 1, HdrSefEntry, pData);                      \
+                    if (p1 && DrvRegisterPlaneDriverEx(nCamID, 1, HdrSefEntry, pData) == SUCCESS) {   \
+                        Name##_pads |= 1u << nCamID;                                                  \
                         DrvRegisterPlaneI2CSlaveID(nCamID, 1, (i2c_slave_id >> (nCamID * 8)) & 0xFF); \
                         pr_info("Connect %s SEF to vif sensor pad %d\n", __FUNCTION__, nCamID);       \
                     }                                                                                 \
-                    if (p2) {                                                                         \
-                        DrvRegisterPlaneDriverEx(nCamID, 0, HdrLefEntry, pData);                      \
+                    if (p2 && DrvRegisterPlaneDriverEx(nCamID, 0, HdrLefEntry, pData) == SUCCESS) {   \
+                        Name##_pads |= 1u << nCamID;                                                  \
                         DrvRegisterPlaneI2CSlaveID(nCamID, 0, (i2c_slave_id >> (nCamID * 8)) & 0xFF); \
                         pr_info("Connect %s LEF to sensor pad %d\n", __FUNCTION__, nCamID);           \
                     }                                                                                 \
@@ -270,18 +291,16 @@ MODULE_PARM_DESC(i2c_slave_id, "sensor i2c slave id");
     {                                                                                                 \
         int nCamID = 0;                                                                               \
         for (nCamID = 0; nCamID < MAX_CAMID_LEN; ++nCamID) {                                          \
-            if ((chmap >> nCamID) & 0x1) {                                                            \
-                if (g_pData[0][nCamID] || g_pData[1][nCamID]) {                                       \
-                    DrvUnregisterSensorDriverEx(nCamID);                                              \
-                    if (g_pData[0][nCamID]) {                                                         \
-                        CamOsMemRelease((void*)g_pData[0][nCamID]);                                   \
-                        g_pData[0][nCamID] = 0;                                                       \
-                    }                                                                                 \
-                    if (g_pData[1][nCamID]) {                                                         \
-                        CamOsMemRelease((void*)g_pData[1][nCamID]);                                   \
-                        g_pData[1][nCamID] = 0;                                                       \
-                    }                                                                                 \
-                }                                                                                     \
+            /* before the private data mhal holds is freed */                                         \
+            if (Name##_pads & (1u << nCamID))                                                         \
+                DrvSensorRelease(nCamID);                                                             \
+            if (g_pData[0][nCamID]) {                                                                 \
+                CamOsMemRelease((void*)g_pData[0][nCamID]);                                           \
+                g_pData[0][nCamID] = 0;                                                               \
+            }                                                                                         \
+            if (g_pData[1][nCamID]) {                                                                 \
+                CamOsMemRelease((void*)g_pData[1][nCamID]);                                           \
+                g_pData[1][nCamID] = 0;                                                               \
             }                                                                                         \
         }                                                                                             \
     }                                                                                                 \
@@ -294,6 +313,8 @@ MODULE_PARM_DESC(i2c_slave_id, "sensor i2c slave id");
 // define 3 ch AHD application impl
 #define SENSOR_DRV_ENTRY_3CHAHD_IMPL_END_EX(Name, LinearEntry, AhdCh0Entry, AhdCh1Entry, AhdCh2Entry, PrivateDataType) \
     static PrivateDataType* g_pData[2][MAX_CAMID_LEN] = { { 0, 0, 0, 0 }, { 0, 0, 0, 0 } };                            \
+    /* as in SENSOR_DRV_ENTRY_IMPL_END */                                                                              \
+    static unsigned int Name##_pads;                                                                                   \
     static int __init Name##_init_driver(void)                                                                         \
     {                                                                                                                  \
         int nCamID = 0;                                                                                                \
@@ -311,27 +332,35 @@ MODULE_PARM_DESC(i2c_slave_id, "sensor i2c slave id");
             if ((chmap >> nCamID) & 0x1) {                                                                             \
                 if (p0) {                                                                                              \
                     void* pData = CamOsMemAlloc(sizeof(PrivateDataType));                                              \
+                    if (!pData)                                                                                        \
+                        continue;                                                                                      \
                     memset(pData, 0, sizeof(PrivateDataType));                                                         \
-                    DrvRegisterSensorDriverEx(nCamID, LinearEntry, pData);                                             \
+                    if (DrvRegisterSensorDriverEx(nCamID, LinearEntry, pData) != SUCCESS) {                            \
+                        CamOsMemRelease(pData);                                                                        \
+                        continue;                                                                                      \
+                    }                                                                                                  \
+                    Name##_pads |= 1u << nCamID;                                                                       \
                     DrvRegisterSensorI2CSlaveID(nCamID, (i2c_slave_id >> (nCamID * 8)) & 0xFF);                        \
                     pr_info("Connect %s linear to sensor pad %d\n", __FUNCTION__, nCamID);                             \
                     g_pData[0][nCamID] = pData;                                                                        \
                 }                                                                                                      \
                 if (p1 || p2 || p3) {                                                                                  \
                     void* pData = CamOsMemAlloc(sizeof(PrivateDataType));                                              \
+                    if (!pData)                                                                                        \
+                        continue;                                                                                      \
                     memset(pData, 0, sizeof(PrivateDataType));                                                         \
-                    if (p1) {                                                                                          \
-                        DrvRegisterPlaneDriverEx(nCamID, 0, AhdCh0Entry, pData);                                       \
+                    if (p1 && DrvRegisterPlaneDriverEx(nCamID, 0, AhdCh0Entry, pData) == SUCCESS) {                    \
+                        Name##_pads |= 1u << nCamID;                                                                   \
                         DrvRegisterPlaneI2CSlaveID(nCamID, 0, (i2c_slave_id >> (nCamID * 8)) & 0xFF);                  \
                         pr_info("Connect %s AHD0 to vif sensor pad %d\n", __FUNCTION__, nCamID);                       \
                     }                                                                                                  \
-                    if (p2) {                                                                                          \
-                        DrvRegisterPlaneDriverEx(nCamID, 1, AhdCh1Entry, pData);                                       \
+                    if (p2 && DrvRegisterPlaneDriverEx(nCamID, 1, AhdCh1Entry, pData) == SUCCESS) {                    \
+                        Name##_pads |= 1u << nCamID;                                                                   \
                         DrvRegisterPlaneI2CSlaveID(nCamID, 1, (i2c_slave_id >> (nCamID * 8)) & 0xFF);                  \
                         pr_info("Connect %s AHD1 to sensor pad %d\n", __FUNCTION__, nCamID);                           \
                     }                                                                                                  \
-                    if (p3) {                                                                                          \
-                        DrvRegisterPlaneDriverEx(nCamID, 2, AhdCh2Entry, pData);                                       \
+                    if (p3 && DrvRegisterPlaneDriverEx(nCamID, 2, AhdCh2Entry, pData) == SUCCESS) {                    \
+                        Name##_pads |= 1u << nCamID;                                                                   \
                         DrvRegisterPlaneI2CSlaveID(nCamID, 2, (i2c_slave_id >> (nCamID * 8)) & 0xFF);                  \
                         pr_info("Connect %s AHD2 to sensor pad %d\n", __FUNCTION__, nCamID);                           \
                     }                                                                                                  \
@@ -345,18 +374,16 @@ MODULE_PARM_DESC(i2c_slave_id, "sensor i2c slave id");
     {                                                                                                                  \
         int nCamID = 0;                                                                                                \
         for (nCamID = 0; nCamID < MAX_CAMID_LEN; ++nCamID) {                                                           \
-            if ((chmap >> nCamID) & 0x1) {                                                                             \
-                if (g_pData[0][nCamID] || g_pData[1][nCamID]) {                                                        \
-                    DrvUnregisterSensorDriverEx(nCamID);                                                               \
-                    if (g_pData[0][nCamID]) {                                                                          \
-                        CamOsMemRelease((void*)g_pData[0][nCamID]);                                                    \
-                        g_pData[0][nCamID] = 0;                                                                        \
-                    }                                                                                                  \
-                    if (g_pData[1][nCamID]) {                                                                          \
-                        CamOsMemRelease((void*)g_pData[1][nCamID]);                                                    \
-                        g_pData[1][nCamID] = 0;                                                                        \
-                    }                                                                                                  \
-                }                                                                                                      \
+            /* before the private data mhal holds is freed */                                                          \
+            if (Name##_pads & (1u << nCamID))                                                                          \
+                DrvSensorRelease(nCamID);                                                                              \
+            if (g_pData[0][nCamID]) {                                                                                  \
+                CamOsMemRelease((void*)g_pData[0][nCamID]);                                                            \
+                g_pData[0][nCamID] = 0;                                                                                \
+            }                                                                                                          \
+            if (g_pData[1][nCamID]) {                                                                                  \
+                CamOsMemRelease((void*)g_pData[1][nCamID]);                                                            \
+                g_pData[1][nCamID] = 0;                                                                                \
             }                                                                                                          \
         }                                                                                                              \
     }                                                                                                                  \
