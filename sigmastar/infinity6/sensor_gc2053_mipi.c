@@ -24,7 +24,7 @@ extern "C" {
 }
 #endif
 
-SENSOR_DRV_ENTRY_IMPL_BEGIN(gc2053);
+SENSOR_DRV_ENTRY_IMPL_BEGIN_EX(gc2053);
 
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE CAM_OS_ARRAY_SIZE
@@ -1051,8 +1051,11 @@ static int cus_camsensor_init_handle(ms_cus_sensor* drv_handle)
         return FAIL;
     }
     SENSOR_DMSG("[%s]", __FUNCTION__);
-    // private data allocation & init
-    handle->private_data = CamOsMemCalloc(1, sizeof(gc2053_params));
+    // allocated and freed by SENSOR_DRV_ENTRY_IMPL_END_EX
+    if (handle->private_data == NULL) {
+        SENSOR_EMSG("[%s] Private data is empty!\n", __FUNCTION__);
+        return FAIL;
+    }
     params = (gc2053_params*)handle->private_data;
 
     ////////////////////////////////////
@@ -1177,21 +1180,11 @@ static int cus_camsensor_init_handle(ms_cus_sensor* drv_handle)
 
 static int cus_camsensor_release_handle(ms_cus_sensor* handle)
 {
-    // ISensorIfAPI *sensor_if = &handle->sensor_if_api;
-    // sensor_if->PCLK(NULL,CUS_PCLK_OFF);
-    // sensor_if->SetCSI_Clk(handle,CUS_CSI_CLK_DISABLE);
-    if (handle && handle->private_data) {
-        SENSOR_DMSG("[%s] release handle, handle %x, private data %x",
-            __FUNCTION__,
-            (int)handle,
-            (int)handle->private_data);
-        CamOsMemRelease(handle->private_data);
-        handle->private_data = NULL;
-    }
     return SUCCESS;
 }
 
-SENSOR_DRV_ENTRY_IMPL_END(gc2053,
+SENSOR_DRV_ENTRY_IMPL_END_EX(gc2053,
     cus_camsensor_init_handle,
     NULL,
-    NULL);
+    NULL,
+    gc2053_params);

@@ -815,8 +815,11 @@ int cus_camsensor_init_handle(ms_cus_sensor* drv_handle)
         return FAIL;
     }
     SENSOR_DMSG("[%s]", __FUNCTION__);
-    // private data allocation & init
-    handle->private_data = CamOsMemCalloc(1, sizeof(OS03B10_params));
+    // allocated and freed by SENSOR_DRV_ENTRY_IMPL_END_EX
+    if (handle->private_data == NULL) {
+        SENSOR_EMSG("[%s] Private data is empty!\n", __FUNCTION__);
+        return FAIL;
+    }
     params = (OS03B10_params*)handle->private_data;
     memcpy(params->tVts_reg, vts_reg, sizeof(vts_reg));
     memcpy(params->tGain_reg, gain_reg, sizeof(gain_reg));
