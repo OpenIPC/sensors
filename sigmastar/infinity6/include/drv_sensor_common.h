@@ -141,6 +141,9 @@ module_param(hdr_lane_num, int, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP);
 MODULE_PARM_DESC(hdr_lane_num, "sensor output lane number");
 
 #define SENSOR_DRV_ENTRY_IMPL_END(Name, LinearEntry, HdrSefEntry, HdrLefEntry)              \
+    /* The pads mhal took from this module. chmap can be written after loading,             \
+       and mhal refuses a pad that another driver holds. */                                 \
+    static unsigned int Name##_pads;                                                        \
     static int __init Name##_init_driver(void)                                              \
     {                                                                                       \
         int nCamID = 0;                                                                     \
@@ -150,15 +153,17 @@ MODULE_PARM_DESC(hdr_lane_num, "sensor output lane number");
         for (nCamID = 0; nCamID < 4; ++nCamID) {                                            \
             if ((chmap >> nCamID) & 0x1) {                                                  \
                 if (p0) {                                                                   \
-                    DrvRegisterSensorDriver(nCamID, LinearEntry);                           \
+                    if (DrvRegisterSensorDriver(nCamID, LinearEntry) != SUCCESS)            \
+                        continue;                                                           \
+                    Name##_pads |= 1u << nCamID;                                            \
                     pr_info("Connect %s linear to sensor pad %d\n", __FUNCTION__, nCamID);  \
                 }                                                                           \
-                if (p1) {                                                                   \
-                    DrvRegisterPlaneDriver(nCamID, 1, HdrSefEntry);                         \
+                if (p1 && DrvRegisterPlaneDriver(nCamID, 1, HdrSefEntry) == SUCCESS) {      \
+                    Name##_pads |= 1u << nCamID;                                            \
                     pr_info("Connect %s SEF to vif sensor pad %d\n", __FUNCTION__, nCamID); \
                 }                                                                           \
-                if (p2) {                                                                   \
-                    DrvRegisterPlaneDriver(nCamID, 0, HdrLefEntry);                         \
+                if (p2 && DrvRegisterPlaneDriver(nCamID, 0, HdrLefEntry) == SUCCESS) {      \
+                    Name##_pads |= 1u << nCamID;                                            \
                     pr_info("Connect %s LEF to sensor pad %d\n", __FUNCTION__, nCamID);     \
                 }                                                                           \
             }                                                                               \
@@ -167,6 +172,12 @@ MODULE_PARM_DESC(hdr_lane_num, "sensor output lane number");
     }                                                                                       \
     static void __exit Name##_exit_driver(void)                                             \
     {                                                                                       \
+        int nCamID = 0;                                                                     \
+        /* or mhal goes on calling into the unloaded module */                              \
+        for (nCamID = 0; nCamID < 4; ++nCamID) {                                            \
+            if (Name##_pads & (1u << nCamID))                                               \
+                DrvSensorRelease(nCamID);                                                   \
+        }                                                                                   \
         pr_info("sensordrv exit");                                                          \
     }                                                                                       \
     subsys_initcall(Name##_init_driver);                                                    \
@@ -184,6 +195,8 @@ MODULE_PARM_DESC(hdr_lane_num, "sensor output lane number");
 
 #define SENSOR_DRV_ENTRY_IMPL_END_EX(Name, LinearEntry, HdrSefEntry, HdrLefEntry, PrivateDataType) \
     static PrivateDataType* g_pData[] = { 0, 0, 0, 0 };                                            \
+    /* as in SENSOR_DRV_ENTRY_IMPL_END */                                                          \
+    static unsigned int Name##_pads;                                                               \
     static int __init Name##_init_driver(void)                                                     \
     {                                                                                              \
         int nCamID = 0;                                                                            \
@@ -193,17 +206,23 @@ MODULE_PARM_DESC(hdr_lane_num, "sensor output lane number");
         for (nCamID = 0; nCamID < 4; ++nCamID) {                                                   \
             if ((chmap >> nCamID) & 0x1) {                                                         \
                 void* pData = CamOsMemAlloc(sizeof(PrivateDataType));                              \
+                if (!pData)                                                                        \
+                    continue;                                                                      \
                 memset(pData, 0, sizeof(PrivateDataType));                                         \
                 if (p0) {                                                                          \
-                    DrvRegisterSensorDriverEx(nCamID, LinearEntry, pData);                         \
+                    if (DrvRegisterSensorDriverEx(nCamID, LinearEntry, pData) != SUCCESS) {        \
+                        CamOsMemRelease(pData);                                                    \
+                        continue;                                                                  \
+                    }                                                                              \
+                    Name##_pads |= 1u << nCamID;                                                   \
                     pr_info("Connect %s linear to sensor pad %d\n", __FUNCTION__, nCamID);         \
                 }                                                                                  \
-                if (p1) {                                                                          \
-                    DrvRegisterPlaneDriverEx(nCamID, 1, HdrSefEntry, pData);                       \
+                if (p1 && DrvRegisterPlaneDriverEx(nCamID, 1, HdrSefEntry, pData) == SUCCESS) {    \
+                    Name##_pads |= 1u << nCamID;                                                   \
                     pr_info("Connect %s SEF to vif sensor pad %d\n", __FUNCTION__, nCamID);        \
                 }                                                                                  \
-                if (p2) {                                                                          \
-                    DrvRegisterPlaneDriverEx(nCamID, 0, HdrLefEntry, pData);                       \
+                if (p2 && DrvRegisterPlaneDriverEx(nCamID, 0, HdrLefEntry, pData) == SUCCESS) {    \
+                    Name##_pads |= 1u << nCamID;                                                   \
                     pr_info("Connect %s LEF to sensor pad %d\n", __FUNCTION__, nCamID);            \
                 }                                                                                  \
                 g_pData[nCamID] = pData;                                                           \
@@ -215,11 +234,12 @@ MODULE_PARM_DESC(hdr_lane_num, "sensor output lane number");
     {                                                                                              \
         int nCamID = 0;                                                                            \
         for (nCamID = 0; nCamID < 4; ++nCamID) {                                                   \
-            if ((chmap >> nCamID) & 0x1) {                                                         \
-                if (g_pData[nCamID]) {                                                             \
-                    CamOsMemRelease((void*)g_pData[nCamID]);                                       \
-                    g_pData[nCamID] = 0;                                                           \
-                }                                                                                  \
+            /* before the private data mhal holds is freed */                                      \
+            if (Name##_pads & (1u << nCamID))                                                      \
+                DrvSensorRelease(nCamID);                                                          \
+            if (g_pData[nCamID]) {                                                                 \
+                CamOsMemRelease((void*)g_pData[nCamID]);                                           \
+                g_pData[nCamID] = 0;                                                               \
             }                                                                                      \
         }                                                                                          \
         pr_info("sensordrv exit");                                                                 \
