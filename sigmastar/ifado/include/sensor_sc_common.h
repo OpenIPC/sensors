@@ -48,6 +48,11 @@ static inline cus_camsensor_res *sc_cur_res(ss_cus_sensor *handle)
     return &handle->video_res_supported.res[handle->video_res_supported.ulcur_res];
 }
 
+static inline u32 sc_limit_us(ss_cus_sensor *handle, u32 us)
+{
+    return min_t(u32, us, 1000000 / sc_cur_res(handle)->u16min_fps);
+}
+
 static inline void sc_put_vts(struct sc_params *params, u32 vts)
 {
     params->vts_reg[0].data = (vts >> 8) & 0xff;
@@ -138,15 +143,21 @@ static int sc_ae_status_notify(ss_cus_sensor *handle, u32 idx, CUS_CAMSENSOR_AE_
 
     if (params->orient_dirty)
     {
-        SENSOR_REG_ARRAY_WRITE(handle, params->mirror_reg);
+        if (SENSOR_REG_ARRAY_WRITE(handle, params->mirror_reg) != SENSOR_OK)
+        {
+            return SENSOR_FAIL;
+        }
         params->orient_dirty = false;
     }
 
     if (params->reg_dirty)
     {
-        SENSOR_REG_ARRAY_WRITE(handle, params->expo_reg);
-        SENSOR_REG_ARRAY_WRITE(handle, params->gain_reg);
-        SENSOR_REG_ARRAY_WRITE(handle, params->vts_reg);
+        if (SENSOR_REG_ARRAY_WRITE(handle, params->expo_reg) != SENSOR_OK
+            || SENSOR_REG_ARRAY_WRITE(handle, params->gain_reg) != SENSOR_OK
+            || SENSOR_REG_ARRAY_WRITE(handle, params->vts_reg) != SENSOR_OK)
+        {
+            return SENSOR_FAIL;
+        }
         params->reg_dirty = false;
     }
 

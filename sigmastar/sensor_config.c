@@ -43,12 +43,18 @@ static const CUS_MCLK_FREQ mclk_freq[MCLK_COUNT] = {
 };
 
 static int do_sensor_cfg(int SnrIdx, int BusType, int LaneNum, int MclkIdx, int Pdwn, int Rst) {
-	int on = MclkIdx >= 0 && MclkIdx < MCLK_COUNT;
+	int on = MclkIdx < MCLK_COUNT;
 
-	HalSnrSetIoPad(SnrIdx, BusType, LaneNum);
-	DRV_SENSOR_IF_SetSensorMCLK(SnrIdx, on, on ? mclk_freq[MclkIdx] : CUS_CMU_CLK_27MHZ);
-	HalSnrSetPdwn(SnrIdx, BusType, Pdwn ? 1 : 0);
-	HalSnrSetRst(SnrIdx, BusType, Rst ? 1 : 0);
+	if (SnrIdx < 0 || BusType < 0 || LaneNum < 0 || MclkIdx < 0 || Pdwn < 0 || Rst < 0) {
+		return -EINVAL;
+	}
+
+	if (HalSnrSetIoPad(SnrIdx, BusType, LaneNum) ||
+		DRV_SENSOR_IF_SetSensorMCLK(SnrIdx, on, on ? mclk_freq[MclkIdx] : CUS_CMU_CLK_27MHZ) ||
+		HalSnrSetPdwn(SnrIdx, BusType, Pdwn ? 1 : 0) ||
+		HalSnrSetRst(SnrIdx, BusType, Rst ? 1 : 0)) {
+		return -EIO;
+	}
 
 	printk("Sensor configuration: ID=%u, Bus=%u, Lane=%u, MCLK=%d, PWD_PIN=%u, RST_PIN=%u\n",
 		SnrIdx, BusType, LaneNum, on ? MclkIdx : -1, Pdwn, Rst);
@@ -194,7 +200,11 @@ static ssize_t srcfg_write(struct file *filp, const char __user *buff, size_t co
 			" -PwdPin sensor power down pin 0:low 1:high\n"
 			" -RstPin sensor reset pin 0:low 1:high\n");
 	} else {
-		do_sensor_cfg(SnrIdx, BusType, LaneNum, MclkIdx, Pdwn, Rst);
+		int err = do_sensor_cfg(SnrIdx, BusType, LaneNum, MclkIdx, Pdwn, Rst);
+
+		if (err < 0) {
+			return err;
+		}
 	}
 
 	return ret;

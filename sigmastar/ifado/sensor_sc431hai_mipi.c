@@ -133,12 +133,12 @@ static int sc431hai_init(ss_cus_sensor *handle)
 {
     struct sc431hai_params *params = handle->private_data;
 
-    if (sensor_write_table(handle, sc431hai_init_regs, ARRAY_SIZE(sc431hai_init_regs)) != SENSOR_OK)
+    if (sensor_write_table(handle, sc431hai_init_regs, ARRAY_SIZE(sc431hai_init_regs)) != SENSOR_OK
+        || SENSOR_REG_ARRAY_WRITE(handle, params->sc.mirror_reg) != SENSOR_OK)
     {
         return SENSOR_FAIL;
     }
 
-    SENSOR_REG_ARRAY_WRITE(handle, params->sc.mirror_reg);
     sc_put_vts(&params->sc, sc431hai_vts(&params->sc));
     params->sc.reg_dirty = true;
     params->dpc_dirty |= params->dpc_reg[0].data != 0;
@@ -194,7 +194,7 @@ static int sc431hai_get_us(ss_cus_sensor *handle, u32 *us)
 static int sc431hai_set_us(ss_cus_sensor *handle, u32 us)
 {
     struct sc431hai_params *params = handle->private_data;
-    u32                     half   = max_t(u32, us * 2000 / SC431HAI_LINE_NS, SC431HAI_HALF_MIN);
+    u32                     half   = max_t(u32, sc_limit_us(handle, us) * 2000 / SC431HAI_LINE_NS, SC431HAI_HALF_MIN);
 
     if (half != sc_expo_lines(&params->sc))
     {
@@ -295,21 +295,30 @@ static int sc431hai_ae_status_notify(ss_cus_sensor *handle, u32 idx, CUS_CAMSENS
 
     if (params->sc.orient_dirty)
     {
-        SENSOR_REG_ARRAY_WRITE(handle, params->sc.mirror_reg);
+        if (SENSOR_REG_ARRAY_WRITE(handle, params->sc.mirror_reg) != SENSOR_OK)
+        {
+            return SENSOR_FAIL;
+        }
         params->sc.orient_dirty = false;
     }
 
     if (params->sc.reg_dirty)
     {
-        SENSOR_REG_ARRAY_WRITE(handle, params->sc.expo_reg);
-        SENSOR_REG_ARRAY_WRITE(handle, params->gain_reg);
-        SENSOR_REG_ARRAY_WRITE(handle, params->sc.vts_reg);
+        if (SENSOR_REG_ARRAY_WRITE(handle, params->sc.expo_reg) != SENSOR_OK
+            || SENSOR_REG_ARRAY_WRITE(handle, params->gain_reg) != SENSOR_OK
+            || SENSOR_REG_ARRAY_WRITE(handle, params->sc.vts_reg) != SENSOR_OK)
+        {
+            return SENSOR_FAIL;
+        }
         params->sc.reg_dirty = false;
     }
 
     if (params->dpc_dirty)
     {
-        SENSOR_REG_ARRAY_WRITE(handle, params->dpc_reg);
+        if (SENSOR_REG_ARRAY_WRITE(handle, params->dpc_reg) != SENSOR_OK)
+        {
+            return SENSOR_FAIL;
+        }
         params->dpc_dirty = false;
     }
 
