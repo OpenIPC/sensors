@@ -42,6 +42,35 @@ static const struct sc_mode sc4336p_modes[] = {
     {"2560x1440@30fps", 2560, 1440, 30, 3, SC4336P_VTS, SC4336P_LINE_NS, sc4336p_init_regs, ARRAY_SIZE(sc4336p_init_regs)},
 };
 
+static int sc4336p_get_id(ss_cus_sensor *handle, u32 *id)
+{
+    I2C_ARRAY regs[] = {{0x3107, 0}, {0x3108, 0}};
+    int       retry;
+
+    *id = 0;
+    for (retry = 0; retry < 3; retry++)
+    {
+        if (SENSOR_REG_ARRAY_READ(handle, regs) == SENSOR_OK)
+        {
+            if (regs[0].data != 0x9c)
+            {
+                break;
+            }
+
+            *id = 0x9c << 8;
+            if (regs[1].data != 0x42)
+            {
+                break;
+            }
+
+            *id |= 0x42;
+            return SENSOR_OK;
+        }
+    }
+
+    return SENSOR_FAIL;
+}
+
 static int sc4336p_init(ss_cus_sensor *handle)
 {
     struct sc_params *params = handle->private_data;
@@ -174,6 +203,7 @@ static int sc4336p_init_handle(ss_cus_sensor *handle)
     handle->pCus_sensor_init        = sc4336p_init;
     handle->pCus_sensor_poweron     = sensor_power_on;
     handle->pCus_sensor_poweroff    = sensor_power_off;
+    handle->pCus_sensor_GetSensorID = sc4336p_get_id;
     handle->pCus_sensor_SetVideoRes = sc4336p_set_res;
     handle->pCus_sensor_GetFPS      = sc4336p_get_fps;
     handle->pCus_sensor_SetFPS      = sc4336p_set_fps;
