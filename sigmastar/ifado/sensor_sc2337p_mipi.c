@@ -133,7 +133,7 @@ static int sc2337p_get_us(ss_cus_sensor *handle, u32 *us)
 static int sc2337p_set_us(ss_cus_sensor *handle, u32 us)
 {
     struct sc_params *params = handle->private_data;
-    u32               line   = max_t(u32, us * 1000 / SC2337P_LINE_NS, SC2337P_LINE_MIN);
+    u32               line   = max_t(u32, sc_limit_us(handle, us) * 1000 / SC2337P_LINE_NS, SC2337P_LINE_MIN);
 
     if (line != sc_expo_lines(params))
     {

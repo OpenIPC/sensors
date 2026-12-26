@@ -169,9 +169,25 @@ static inline int sensor_power_off(ss_cus_sensor *handle, u32 idx)
 #define SENSOR_DRV_MODULE(sensor_name, sensor_desc, init_handle, params_type)                                   \
     static params_type *sensor_params[SENSOR_PAD_NUM];                                                          \
                                                                                                                 \
-    static int __init sensor_module_init(void)                                                                  \
+    static void sensor_release_pads(void)                                                                       \
     {                                                                                                           \
         int pad;                                                                                                \
+                                                                                                                \
+        for (pad = 0; pad < SENSOR_PAD_NUM; pad++)                                                              \
+        {                                                                                                       \
+            if (sensor_params[pad])                                                                             \
+            {                                                                                                   \
+                DRV_SENSOR_IF_Release(pad);                                                                     \
+                kfree(sensor_params[pad]);                                                                      \
+                sensor_params[pad] = NULL;                                                                      \
+            }                                                                                                   \
+        }                                                                                                       \
+    }                                                                                                           \
+                                                                                                                \
+    static int __init sensor_module_init(void)                                                                  \
+    {                                                                                                           \
+        params_type *params;                                                                                    \
+        int          pad;                                                                                       \
                                                                                                                 \
         if (DRV_SENSOR_IF_SensorHandleVer(SENSOR_HANDLE_VER_MAJOR, SENSOR_HANDLE_VER_MINOR) == SENSOR_FAIL      \
             || DRV_SENSOR_IF_SensorIFVer(SENSOR_IF_VER_MAJOR, SENSOR_IF_VER_MINOR) == SENSOR_FAIL               \
@@ -187,21 +203,21 @@ static inline int sensor_power_off(ss_cus_sensor *handle, u32 idx)
                 continue;                                                                                       \
             }                                                                                                   \
                                                                                                                 \
-            sensor_params[pad] = kzalloc(sizeof(params_type), GFP_KERNEL);                                      \
-            if (!sensor_params[pad])                                                                            \
+            params = kzalloc(sizeof(*params), GFP_KERNEL);                                                      \
+            if (!params)                                                                                        \
             {                                                                                                   \
-                while (--pad >= 0)                                                                              \
-                {                                                                                               \
-                    if (sensor_params[pad])                                                                     \
-                    {                                                                                           \
-                        DRV_SENSOR_IF_Release(pad);                                                             \
-                        kfree(sensor_params[pad]);                                                              \
-                    }                                                                                           \
-                }                                                                                               \
+                sensor_release_pads();                                                                          \
                 return -ENOMEM;                                                                                 \
             }                                                                                                   \
                                                                                                                 \
-            DRV_SENSOR_IF_RegisterSensorDriverEx(pad, init_handle, sensor_params[pad]);                         \
+            if (DRV_SENSOR_IF_RegisterSensorDriverEx(pad, init_handle, params) != SENSOR_OK)                    \
+            {                                                                                                   \
+                kfree(params);                                                                                  \
+                sensor_release_pads();                                                                          \
+                return -EBUSY;                                                                                  \
+            }                                                                                                   \
+                                                                                                                \
+            sensor_params[pad] = params;                                                                        \
             DRV_SENSOR_IF_RegisterSensorI2CSlaveID(pad, (u8)(i2c_slave_id >> (pad * 8)));                       \
             pr_info("Connect " sensor_name " linear to sensor pad %d\n", pad);                                  \
         }                                                                                                       \
@@ -211,17 +227,7 @@ static inline int sensor_power_off(ss_cus_sensor *handle, u32 idx)
                                                                                                                 \
     static void __exit sensor_module_exit(void)                                                                 \
     {                                                                                                           \
-        int pad;                                                                                                \
-                                                                                                                \
-        for (pad = 0; pad < SENSOR_PAD_NUM; pad++)                                                              \
-        {                                                                                                       \
-            if (sensor_params[pad])                                                                             \
-            {                                                                                                   \
-                DRV_SENSOR_IF_Release(pad);                                                                     \
-                kfree(sensor_params[pad]);                                                                      \
-                sensor_params[pad] = NULL;                                                                      \
-            }                                                                                                   \
-        }                                                                                                       \
+        sensor_release_pads();                                                                                  \
     }                                                                                                           \
                                                                                                                 \
     module_init(sensor_module_init);                                                                            \

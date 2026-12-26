@@ -106,7 +106,7 @@ static int sc4336p_get_us(ss_cus_sensor *handle, u32 *us)
 static int sc4336p_set_us(ss_cus_sensor *handle, u32 us)
 {
     struct sc_params *params = handle->private_data;
-    u32               line   = max_t(u32, us * 1000 / SC4336P_LINE_NS, SC4336P_LINE_MIN);
+    u32               line   = max_t(u32, sc_limit_us(handle, us) * 1000 / SC4336P_LINE_NS, SC4336P_LINE_MIN);
 
     sc_put_expo(params, line);
     sc_put_vts(params, sc_vts_for_line(params, line, SC4336P_VTS_SPARE));
