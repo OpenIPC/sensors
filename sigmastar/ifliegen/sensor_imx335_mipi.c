@@ -2147,7 +2147,7 @@ int imx335_mipi_cus_camsensor_init_handle_linear(ss_cus_sensor* drv_handle)
         }
     }
 
-    handle->pCus_sensor_init                                      = pCus_init_mipi4lane_5m30fps_linear;
+    handle->pCus_sensor_init                                      = pCus_init_mipi4lane_5m25fps_linear;
     handle->pCus_sensor_GetVideoResNum                            = pCus_GetVideoResNum;
     handle->pCus_sensor_GetVideoRes                               = pCus_GetVideoRes;
     handle->pCus_sensor_GetCurVideoRes                            = pCus_GetCurVideoRes;

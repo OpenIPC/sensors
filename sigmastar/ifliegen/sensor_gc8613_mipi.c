@@ -1060,7 +1060,12 @@ static int pCus_SetOrien(ss_cus_sensor* handle, CUS_CAMSENSOR_ORIT orit)
 static int pCus_GetFPS(ss_cus_sensor* handle)
 {
     gc8613_params* params = (gc8613_params*)handle->private_data;
-    params->expo.preview_fps = (vts_30fps * Preview_MAX_FPS * 1000) / params->expo.vts;
+    u32 vts = params->expo.line + 8 > params->expo.vts ? params->expo.line + 8 : params->expo.vts;
+
+    if (params->expo.fps >= 1000)
+        params->expo.preview_fps = (vts_30fps * Preview_MAX_FPS * 1000) / vts;
+    else
+        params->expo.preview_fps = (vts_30fps * Preview_MAX_FPS) / vts;
 
     return params->expo.preview_fps;
 }
@@ -1100,7 +1105,10 @@ static int pCus_GetFPS_HDR_DOL_SEF(ss_cus_sensor* handle)
     gc8613_params* params = (gc8613_params*)handle->private_data;
     u32 u16max_fps = handle->video_res_supported.res[handle->video_res_supported.ulcur_res].u16max_fps;
 
-    params->expo.preview_fps = (vts_30fps_HDR_DOL * u16max_fps * 1000) / params->expo.vts;
+    if (params->expo.fps >= 1000)
+        params->expo.preview_fps = (vts_30fps_HDR_DOL * u16max_fps * 1000) / params->expo.vts;
+    else
+        params->expo.preview_fps = (vts_30fps_HDR_DOL * u16max_fps) / params->expo.vts;
 
     return params->expo.preview_fps;
 }
@@ -1136,7 +1144,10 @@ static int pCus_GetFPS_hdr_dol_lef(ss_cus_sensor* handle)
     gc8613_params* params = (gc8613_params*)handle->private_data;
     u32 u16max_fps = handle->video_res_supported.res[handle->video_res_supported.ulcur_res].u16max_fps;
 
-    params->expo.preview_fps = (vts_30fps_HDR_DOL * u16max_fps * 1000) / params->expo.vts;
+    if (params->expo.fps >= 1000)
+        params->expo.preview_fps = (vts_30fps_HDR_DOL * u16max_fps * 1000) / params->expo.vts;
+    else
+        params->expo.preview_fps = (vts_30fps_HDR_DOL * u16max_fps) / params->expo.vts;
 
     return params->expo.preview_fps;
 }
@@ -1238,6 +1249,8 @@ static int pCus_SetAEUSecsHDR_DOL_LEF(ss_cus_sensor* handle, u32 us)
     lines = (1000 * us) / Preview_line_period_HDR_DOL;
     if (lines <= 2)
         lines = 2;
+    if (lines > params->expo.vts - MAX_SHORT_EXP_HDR_DOL - 8)
+        lines = params->expo.vts - MAX_SHORT_EXP_HDR_DOL - 8;
     params->expo.line = lines;
     SENSOR_DMSG("[%s] us %ld, lines %ld, vts %ld\n", __FUNCTION__, us, lines, params->expo.vts);
 

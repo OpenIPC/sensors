@@ -762,6 +762,7 @@ static int OS03A0_init_4M_30(ss_cus_sensor *handle)
     params->tVts_reg[0].data = ((params->expo.vts >> 8) & 0x00ff);
     params->tVts_reg[1].data = ((params->expo.vts >> 0) & 0x00ff);
     params->mirror_dirty = true;
+    params->dirty = true;
 
     return SUCCESS;
 }
@@ -806,6 +807,7 @@ static int OS03A0_init_4M_12(ss_cus_sensor *handle)
     params->tVts_reg[0].data = ((params->expo.vts >> 8) & 0x00ff);
     params->tVts_reg[1].data = ((params->expo.vts >> 0) & 0x00ff);
     params->mirror_dirty = true;
+    params->dirty = true;
 
     return SUCCESS;
 }

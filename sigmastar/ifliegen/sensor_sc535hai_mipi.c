@@ -1087,6 +1087,19 @@ static int pCus_GetFPS_HDR_SEF(ss_cus_sensor* handle)
     return params->expo.preview_fps;
 }
 
+static void limit_short_exp(sc535hai_params* params)
+{
+    u32 max = (params->expo.max_short_exp - 9) << 4;
+    u32 cur = (params->tExpo_reg_HDR_SEF[0].data & 0x0f) << 16 | (params->tExpo_reg_HDR_SEF[1].data & 0xff) << 8 | (params->tExpo_reg_HDR_SEF[2].data & 0xf0);
+
+    if (cur > max) {
+        params->tExpo_reg_HDR_SEF[0].data = (max >> 16) & 0x0f;
+        params->tExpo_reg_HDR_SEF[1].data = (max >> 8) & 0xff;
+        params->tExpo_reg_HDR_SEF[2].data = (max >> 0) & 0xf0;
+        params->reg_dirty = true;
+    }
+}
+
 static int pCus_SetFPS_HDR_SEF(ss_cus_sensor* handle, u32 fps)
 {
     sc535hai_params* params = (sc535hai_params*)handle->private_data;
@@ -1106,6 +1119,7 @@ static int pCus_SetFPS_HDR_SEF(ss_cus_sensor* handle, u32 fps)
     params->expo.max_short_exp = ((params->expo.vts - 20) / 17 + 9) / 2 * 2;
     params->tMax_short_exp_reg[0].data = (params->expo.max_short_exp >> 8) & 0x00ff;
     params->tMax_short_exp_reg[1].data = (params->expo.max_short_exp >> 0) & 0x00ff;
+    limit_short_exp(params);
     params->tVts_reg_HDR[0].data = (params->expo.vts >> 8) & 0x00ff;
     params->tVts_reg_HDR[1].data = (params->expo.vts >> 0) & 0x00ff;
 
