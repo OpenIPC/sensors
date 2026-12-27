@@ -55,11 +55,11 @@ static int chmap;
 module_param(chmap, int, 0660);
 MODULE_PARM_DESC(chmap, "VIF channel mapping");
 
-static char *mclk = "27M";
+static char *mclk;
 module_param(mclk, charp, 0660);
-MODULE_PARM_DESC(mclk, "Assign MCLK");
+MODULE_PARM_DESC(mclk, "Assign MCLK instead of the one the sensor needs");
 
-static inline CUS_MCLK_FREQ sensor_mclk(void)
+static inline CUS_MCLK_FREQ sensor_mclk(ss_cus_sensor *handle)
 {
     static const struct
     {
@@ -72,7 +72,7 @@ static inline CUS_MCLK_FREQ sensor_mclk(void)
     };
     u32 i;
 
-    for (i = 0; i < ARRAY_SIZE(table); i++)
+    for (i = 0; mclk && i < ARRAY_SIZE(table); i++)
     {
         if (!strcmp(mclk, table[i].name))
         {
@@ -80,7 +80,7 @@ static inline CUS_MCLK_FREQ sensor_mclk(void)
         }
     }
 
-    return CUS_CMU_CLK_27MHZ;
+    return handle->mclk;
 }
 
 static inline int sensor_write_table(ss_cus_sensor *handle, const I2C_ARRAY *regs, u32 count)
@@ -140,7 +140,7 @@ static inline int sensor_power_on(ss_cus_sensor *handle, u32 idx)
     sif->PowerOff(idx, CUS_CLK_POL_POS);
     CamOsUsSleep(1000);
 
-    sif->MCLK(idx, 1, sensor_mclk());
+    sif->MCLK(idx, 1, sensor_mclk(handle));
     sif->SetIOPad(idx, handle->sif_bus, lanes);
     sif->SetCSI_Clk(idx, CUS_CSI_CLK_216M);
     sif->SetCSI_Lane(idx, lanes, 1);
@@ -161,7 +161,7 @@ static inline int sensor_power_off(ss_cus_sensor *handle, u32 idx)
     sif->PowerOff(idx, CUS_CLK_POL_POS);
     CamOsMsSleep(1);
     sif->SetCSI_Clk(idx, CUS_CSI_CLK_DISABLE);
-    sif->MCLK(idx, 0, sensor_mclk());
+    sif->MCLK(idx, 0, sensor_mclk(handle));
 
     return SENSOR_OK;
 }
