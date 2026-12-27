@@ -68,7 +68,7 @@ static int sc431hai_power_on(ss_cus_sensor *handle, u32 idx)
     sif->SetCSI_Clk(idx, CUS_CSI_CLK_216M);
     sif->SetCSI_Lane(idx, lanes, 1);
     sif->SetCSI_LongPacketType(idx, 0, 0x1c00, 0);
-    sif->MCLK(idx, 1, sensor_mclk());
+    sif->MCLK(idx, 1, sensor_mclk(handle));
     CamOsUsSleep(2000);
 
     sif->Reset(idx, CUS_CLK_POL_NEG);
@@ -87,7 +87,7 @@ static int sc431hai_power_off(ss_cus_sensor *handle, u32 idx)
     sif->Reset(idx, CUS_CLK_POL_POS);
     CamOsUsSleep(1000);
     sif->SetCSI_Clk(idx, CUS_CSI_CLK_DISABLE);
-    sif->MCLK(idx, 0, sensor_mclk());
+    sif->MCLK(idx, 0, sensor_mclk(handle));
 
     return SENSOR_OK;
 }
