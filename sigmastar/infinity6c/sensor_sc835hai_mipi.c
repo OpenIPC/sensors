@@ -388,6 +388,8 @@ static int pCus_SetVideoRes(ms_cus_sensor* handle, u32 res_idx)
     handle->video_res_supported.ulcur_res = res_idx;
     params->vts = SENSOR_VTS;
     params->fps = SENSOR_MAX_FPS;
+    set_vts(params);
+    params->reg_dirty = true;
     return SUCCESS;
 }
 
@@ -709,7 +711,7 @@ static int cus_camsensor_init_handle(ms_cus_sensor* handle)
 
     params->vts = SENSOR_VTS;
     params->fps = SENSOR_MAX_FPS;
-    params->lines = 1000;
+    params->lines = 2232;
     params->gain = SENSOR_MIN_GAIN;
 
     return SUCCESS;
